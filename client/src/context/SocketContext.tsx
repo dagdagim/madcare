@@ -38,7 +38,8 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
   };
 
   useEffect(() => {
-    const socketIo = io('/', { path: '/socket.io' });
+    const socketUrl = import.meta.env.VITE_SOCKET_URL || (import.meta.env.PROD ? 'https://madcare.onrender.com' : '/');
+    const socketIo = io(socketUrl, { path: '/socket.io' });
     setSocket(socketIo);
 
     socketIo.on('connect', () => {
