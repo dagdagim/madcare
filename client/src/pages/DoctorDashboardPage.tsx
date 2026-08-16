@@ -12,10 +12,11 @@ import {
 } from '../services/api';
 import { Visit, Patient, VitalSigns, PrescriptionItem, LaboratoryOrder, RadiologyOrder } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
+import { ExternalPrescriptionModal } from '../components/ExternalPrescriptionModal';
 import { useSocket } from '../context/SocketContext';
 import { 
   Stethoscope, AlertCircle, FileText, TestTube, Disc, 
-  Pill, Trash2, CheckCircle2, RotateCw, DollarSign, Send, Plus, ArrowRight, ArrowLeft, ZoomIn 
+  Pill, Trash2, CheckCircle2, RotateCw, DollarSign, Send, Plus, ArrowRight, ArrowLeft, ZoomIn, Printer, FileDown, Sparkles, Check 
 } from 'lucide-react';
 
 export const DoctorDashboardPage: React.FC = () => {
@@ -61,13 +62,16 @@ export const DoctorDashboardPage: React.FC = () => {
   const [radPrice, setRadPrice] = useState(450);
 
   // Prescription Builder Form
+  const [rxMode, setRxMode] = useState<'single' | 'multiple'>('multiple');
+  const [rxSearchFilter, setRxSearchFilter] = useState('');
+  const [showExternalSlipModal, setShowExternalSlipModal] = useState(false);
   const [rxItems, setRxItems] = useState<PrescriptionItem[]>([
     { medicineName: 'Artemether-Lumefantrine 20/120mg (Coartem)', dose: '4 tablets', frequency: 'Twice daily', durationDays: 3, quantity: 24, unitPrice: 120, instructions: 'Take with full fatty meal or milk' },
     { medicineName: 'Paracetamol 500mg', dose: '1 tablet', frequency: '3 times/day', durationDays: 5, quantity: 15, unitPrice: 20, instructions: 'Take after meals for fever' },
     { medicineName: 'Oral Rehydration Salts (ORS)', dose: '1 sachet', frequency: 'As needed', durationDays: 3, quantity: 3, unitPrice: 15, instructions: 'Dissolve in 1 liter clean water' }
   ]);
 
-  const [newRx, setNewRx] = useState({
+  const [newRx, setNewRx] = useState<PrescriptionItem>({
     medicineName: 'Amoxicillin 500mg',
     dose: '1 capsule',
     frequency: '3 times/day',
@@ -1824,59 +1828,423 @@ export const DoctorDashboardPage: React.FC = () => {
                   </div>
                 )}
 
-                {/* TAB 5: PRESCRIPTION BUILDER */}
+                {/* TAB 5: PRESCRIPTION BUILDER & PHARMACY DISPATCH */}
                 {activeTab === 'prescription' && (
-                  <div className="space-y-4">
-                    <h3 className="text-xs font-bold text-deep-navy uppercase">Prescribed Medications</h3>
-
-                    <div className="space-y-2">
-                      {rxItems.map((item, index) => (
-                        <div key={index} className="p-3 bg-soft-gray border border-border-gray rounded-xl flex items-center justify-between text-xs">
-                          <div>
-                            <p className="font-bold text-deep-navy">{item.medicineName}</p>
-                            <p className="text-muted-navy">{item.dose} • {item.frequency} for {item.durationDays} days (Qty: {item.quantity})</p>
-                            <p className="text-[10px] text-deep-navy italic">{item.instructions}</p>
-                          </div>
-                          <button onClick={() => removeRxItem(index)} className="text-red-600 hover:text-red-800">
-                            <Trash2 className="w-4 h-4" />
-                          </button>
+                  <div className="space-y-6">
+                    {/* Top Mode Selector & Presets Banner */}
+                    <div className="bg-emerald-950 text-white p-5 rounded-3xl shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-4">
+                      <div className="space-y-1">
+                        <div className="inline-flex items-center gap-1.5 bg-emerald-800 text-emerald-200 text-xs font-bold px-3 py-0.5 rounded-full border border-emerald-700">
+                          <Pill className="w-3.5 h-3.5" />
+                          <span>Clinical Prescription & Pharmacy Routing</span>
                         </div>
-                      ))}
+                        <h3 className="text-lg font-black">
+                          {rxMode === 'single' ? 'Single Medication Quick Prescribe' : 'Multi-Medication Regimen Batch Prescribe'}
+                        </h3>
+                        <p className="text-xs text-emerald-200">
+                          {rxMode === 'single'
+                            ? 'Quickly prescribe one targeted medication and dispatch directly to the pharmacy desk.'
+                            : 'Prescribe multiple drugs simultaneously (e.g. Antibiotic + Analgesic + Antacid) in one comprehensive regimen.'}
+                        </p>
+                      </div>
+
+                      {/* Mode Toggle Switch */}
+                      <div className="bg-emerald-900/90 p-1.5 rounded-2xl border border-emerald-700 flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setRxMode('single');
+                            if (rxItems.length > 1) {
+                              setRxItems([rxItems[0]]);
+                            }
+                          }}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                            rxMode === 'single'
+                              ? 'bg-soft-aqua text-deep-navy shadow-sm'
+                              : 'text-emerald-200 hover:text-white'
+                          }`}
+                        >
+                          Single Drug
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setRxMode('multiple')}
+                          className={`px-3.5 py-2 rounded-xl text-xs font-bold transition-all ${
+                            rxMode === 'multiple'
+                              ? 'bg-soft-aqua text-deep-navy shadow-sm'
+                              : 'text-emerald-200 hover:text-white'
+                          }`}
+                        >
+                          Multi-Drug Batch ({rxItems.length})
+                        </button>
+                      </div>
                     </div>
 
-                    {/* Add Drug Form */}
-                    <div className="p-4 border border-border-gray rounded-xl space-y-3 bg-white">
-                      <p className="text-xs font-bold text-deep-navy">+ Add Medication Item</p>
-                      <div className="grid grid-cols-3 gap-2 text-xs">
+                    {/* Quick 1-Click Clinical Disease Regimens */}
+                    <div className="p-4 bg-soft-gray rounded-2xl border border-border-gray space-y-3">
+                      <div className="flex justify-between items-center">
+                        <label className="block text-xs font-bold text-deep-navy uppercase tracking-wider">
+                          1-Click Clinical Prescribing Presets:
+                        </label>
+                        <span className="text-[11px] text-muted-navy">Click any regimen to populate prescription items</span>
+                      </div>
+
+                      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+                        {[
+                          {
+                            title: 'Malaria Treatment',
+                            icon: '🦟',
+                            items: [
+                              { medicineName: 'Artemether-Lumefantrine 20/120mg (Coartem)', dose: '4 tablets', frequency: 'Twice daily', durationDays: 3, quantity: 24, unitPrice: 120, instructions: 'Take with full fatty meal or milk' },
+                              { medicineName: 'Paracetamol 500mg', dose: '1 tablet', frequency: '3 times/day', durationDays: 5, quantity: 15, unitPrice: 20, instructions: 'Take after meals for fever' },
+                              { medicineName: 'Oral Rehydration Salts (ORS)', dose: '1 sachet', frequency: 'As needed', durationDays: 3, quantity: 3, unitPrice: 15, instructions: 'Dissolve in 1 liter clean water' }
+                            ]
+                          },
+                          {
+                            title: 'Upper Respiratory & Tonsillitis',
+                            icon: '🫁',
+                            items: [
+                              { medicineName: 'Amoxicillin-Clavulanate 625mg (Augmentin)', dose: '1 tablet', frequency: 'Twice daily', durationDays: 7, quantity: 14, unitPrice: 85, instructions: 'Take with meals' },
+                              { medicineName: 'Ibuprofen 400mg', dose: '1 tablet', frequency: '3 times/day', durationDays: 5, quantity: 15, unitPrice: 25, instructions: 'Take strictly after food' },
+                              { medicineName: 'Vitamin C 500mg Chewable', dose: '1 tablet', frequency: 'Daily', durationDays: 10, quantity: 10, unitPrice: 15, instructions: 'Chew in the morning' }
+                            ]
+                          },
+                          {
+                            title: 'Gastritis & PUD Quadruple',
+                            icon: '🫄',
+                            items: [
+                              { medicineName: 'Omeprazole 20mg Capsules', dose: '1 capsule', frequency: 'Twice daily', durationDays: 14, quantity: 28, unitPrice: 35, instructions: 'Take 30 mins before meals' },
+                              { medicineName: 'Amoxicillin 1000mg', dose: '1 tablet', frequency: 'Twice daily', durationDays: 14, quantity: 28, unitPrice: 45, instructions: 'Take with food' },
+                              { medicineName: 'Clarithromycin 500mg', dose: '1 tablet', frequency: 'Twice daily', durationDays: 14, quantity: 28, unitPrice: 90, instructions: 'Complete full course' },
+                              { medicineName: 'Magnesium-Aluminum Antacid Suspension', dose: '15 ml', frequency: '3 times/day', durationDays: 7, quantity: 1, unitPrice: 60, instructions: 'Take 1 hour after meals' }
+                            ]
+                          },
+                          {
+                            title: 'Typhoid Fever Regimen',
+                            icon: '🌡️',
+                            items: [
+                              { medicineName: 'Ciprofloxacin 500mg Tablets', dose: '1 tablet', frequency: 'Twice daily', durationDays: 10, quantity: 20, unitPrice: 50, instructions: 'Drink plenty of water' },
+                              { medicineName: 'Paracetamol 500mg', dose: '1 tablet', frequency: '3 times/day', durationDays: 5, quantity: 15, unitPrice: 20, instructions: 'Take for fever / body aches' },
+                              { medicineName: 'B-Complex Multivitamin Tablets', dose: '1 tablet', frequency: 'Daily', durationDays: 15, quantity: 15, unitPrice: 20, instructions: 'Take with breakfast' }
+                            ]
+                          },
+                          {
+                            title: 'Pediatric Infection',
+                            icon: '👶',
+                            items: [
+                              { medicineName: 'Amoxicillin Oral Suspension 250mg/5ml', dose: '5 ml', frequency: '3 times/day', durationDays: 7, quantity: 1, unitPrice: 55, instructions: 'Shake well before use' },
+                              { medicineName: 'Paracetamol Pediatric Syrup 120mg/5ml', dose: '5 ml', frequency: 'Every 6-8 hrs', durationDays: 4, quantity: 1, unitPrice: 40, instructions: 'Give for fever above 38°C' },
+                              { medicineName: 'Zinc Sulfate Tablets 20mg', dose: '1 tablet', frequency: 'Daily', durationDays: 10, quantity: 10, unitPrice: 15, instructions: 'Dissolve in clean water' }
+                            ]
+                          },
+                          {
+                            title: 'Hypertension & Cardiac',
+                            icon: '🫀',
+                            items: [
+                              { medicineName: 'Amlodipine 5mg Tablets', dose: '1 tablet', frequency: 'Once daily', durationDays: 30, quantity: 30, unitPrice: 40, instructions: 'Take in the morning' },
+                              { medicineName: 'Enalapril Maleate 10mg', dose: '1 tablet', frequency: 'Once daily', durationDays: 30, quantity: 30, unitPrice: 35, instructions: 'Monitor blood pressure' },
+                              { medicineName: 'Low-Dose Aspirin 81mg (Cardio)', dose: '1 tablet', frequency: 'Once daily', durationDays: 30, quantity: 30, unitPrice: 25, instructions: 'Take after dinner' }
+                            ]
+                          }
+                        ].map((preset) => (
+                          <button
+                            key={preset.title}
+                            type="button"
+                            onClick={() => {
+                              if (rxMode === 'single') {
+                                setRxItems([preset.items[0]]);
+                              } else {
+                                setRxItems(preset.items);
+                              }
+                            }}
+                            className="p-3 rounded-2xl border border-border-gray bg-white hover:bg-emerald-50 hover:border-emerald-400 text-left transition-all flex flex-col justify-between shadow-sm"
+                          >
+                            <span className="text-lg">{preset.icon}</span>
+                            <span className="text-xs font-bold text-deep-navy mt-1 leading-tight line-clamp-2">{preset.title}</span>
+                            <span className="text-[10px] text-emerald-800 font-semibold mt-1">
+                              {rxMode === 'single' ? '1 drug' : `${preset.items.length} drugs`}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* Prescribed Items Table / List */}
+                    <div className="bg-white p-5 rounded-2xl border border-border-gray shadow-sm space-y-4">
+                      <div className="flex justify-between items-center border-b border-border-gray pb-3">
+                        <div className="flex items-center gap-2">
+                          <h4 className="text-xs font-bold text-deep-navy uppercase tracking-wider">
+                            Active Prescriptions ({rxItems.length} Medication{rxItems.length > 1 ? 's' : ''})
+                          </h4>
+                          <span className="bg-emerald-100 text-emerald-800 text-[10px] font-mono font-bold px-2 py-0.5 rounded">
+                            Total: {rxItems.reduce((a, b) => a + (b.quantity * b.unitPrice), 0)} ETB
+                          </span>
+                        </div>
+
+                        <div className="flex items-center gap-2">
+                          {rxItems.length > 0 && (
+                            <button
+                              type="button"
+                              onClick={() => setRxItems([])}
+                              className="text-xs text-rose-600 hover:text-rose-800 font-bold px-2 py-1"
+                            >
+                              Clear All
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {rxItems.length === 0 ? (
+                        <div className="text-center py-8 bg-soft-gray rounded-2xl text-xs text-muted-navy space-y-1">
+                          <Pill className="w-8 h-8 mx-auto text-gray-300" />
+                          <p className="font-bold text-deep-navy">No medications added yet.</p>
+                          <p>Select a clinical preset above or add individual medications from the drug catalog below.</p>
+                        </div>
+                      ) : (
+                        <div className="space-y-2.5">
+                          {rxItems.map((item, index) => (
+                            <div
+                              key={index}
+                              className="p-4 bg-soft-gray border border-border-gray rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+                            >
+                              <div className="space-y-1">
+                                <div className="flex items-center gap-2">
+                                  <span className="w-5 h-5 rounded-full bg-deep-navy text-soft-aqua font-bold text-[10px] flex items-center justify-center">
+                                    {index + 1}
+                                  </span>
+                                  <span className="font-bold text-sm text-deep-navy">{item.medicineName}</span>
+                                  <span className="bg-white border px-2 py-0.5 rounded text-[11px] font-mono text-deep-navy font-bold">
+                                    Qty: {item.quantity}
+                                  </span>
+                                </div>
+                                <p className="text-muted-navy pl-7">
+                                  Dose: <strong className="text-deep-navy">{item.dose}</strong> • Frequency: <strong className="text-deep-navy">{item.frequency}</strong> • Duration: <strong className="text-deep-navy">{item.durationDays} days</strong>
+                                </p>
+                                {item.instructions && (
+                                  <p className="text-emerald-900 bg-emerald-50 px-2 py-0.5 rounded border border-emerald-200 font-medium inline-block pl-2 ml-7 text-[11px]">
+                                    Instructions: {item.instructions}
+                                  </p>
+                                )}
+                              </div>
+
+                              <div className="flex items-center justify-between sm:justify-end gap-4 pl-7 sm:pl-0">
+                                <span className="font-mono font-extrabold text-deep-navy text-sm">
+                                  {item.quantity * item.unitPrice} ETB
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => removeRxItem(index)}
+                                  className="p-1.5 text-rose-500 hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors"
+                                  title="Remove item"
+                                >
+                                  <Trash2 className="w-4 h-4" />
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Drug Catalog & Add Custom Drug Form */}
+                    <div className="p-5 bg-white rounded-2xl border border-border-gray shadow-sm space-y-4">
+                      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <label className="block text-xs font-bold text-deep-navy uppercase tracking-wider">
+                          + Add Specific Medication Item:
+                        </label>
                         <input
                           type="text"
-                          placeholder="Drug Name (e.g. Paracetamol 500mg)"
-                          value={newRx.medicineName}
-                          onChange={(e) => setNewRx({ ...newRx, medicineName: e.target.value })}
-                          className="p-2 bg-soft-gray border border-border-gray rounded-xl outline-none"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Dose (1 tablet)"
-                          value={newRx.dose}
-                          onChange={(e) => setNewRx({ ...newRx, dose: e.target.value })}
-                          className="p-2 bg-soft-gray border border-border-gray rounded-xl outline-none"
-                        />
-                        <input
-                          type="text"
-                          placeholder="Frequency (3 times/day)"
-                          value={newRx.frequency}
-                          onChange={(e) => setNewRx({ ...newRx, frequency: e.target.value })}
-                          className="p-2 bg-soft-gray border border-border-gray rounded-xl outline-none"
+                          placeholder="Search drug catalog (e.g. Amoxicillin, Paracetamol, Cipro, Omeprazole)..."
+                          value={rxSearchFilter}
+                          onChange={(e) => setRxSearchFilter(e.target.value)}
+                          className="px-3.5 py-1.5 bg-soft-gray border border-border-gray rounded-xl text-xs outline-none w-72 text-deep-navy font-medium"
                         />
                       </div>
-                      <button
-                        type="button"
-                        onClick={addRxItem}
-                        className="bg-deep-navy text-white text-xs font-bold px-4 py-2 rounded-xl shadow-md"
-                      >
-                        Add Item
-                      </button>
+
+                      {/* Quick Drug Catalog Chips */}
+                      <div className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto p-1 bg-slate-50 rounded-xl border border-border-gray/60">
+                        {[
+                          { name: 'Amoxicillin 500mg Capsules', dose: '1 capsule', freq: '3 times/day', days: 7, qty: 21, price: 45, inst: 'Take with food' },
+                          { name: 'Amoxicillin-Clavulanate 625mg (Augmentin)', dose: '1 tablet', freq: 'Twice daily', days: 7, qty: 14, price: 85, inst: 'Take at start of meals' },
+                          { name: 'Azithromycin 500mg Tablets', dose: '1 tablet', freq: 'Once daily', days: 3, qty: 3, price: 90, inst: 'Take 1 hr before or 2 hrs after meals' },
+                          { name: 'Ciprofloxacin 500mg Tablets', dose: '1 tablet', freq: 'Twice daily', days: 10, qty: 20, price: 50, inst: 'Take with full glass of water' },
+                          { name: 'Cefrtiaxone 1g IV/IM Vial', dose: '1g IV/IM', freq: 'Once daily', days: 3, qty: 3, price: 180, inst: 'Administer under nursing supervision' },
+                          { name: 'Metronidazole 400mg (Flagyl)', dose: '1 tablet', freq: '3 times/day', days: 7, qty: 21, price: 35, inst: 'Avoid alcohol completely' },
+                          { name: 'Doxycycline 100mg Capsules', dose: '1 capsule', freq: 'Twice daily', days: 7, qty: 14, price: 40, inst: 'Take with plenty of fluids' },
+                          { name: 'Paracetamol 500mg Tablets', dose: '1-2 tablets', freq: '3-4 times/day', days: 5, qty: 20, price: 20, inst: 'Take for fever / pain' },
+                          { name: 'Ibuprofen 400mg Tablets', dose: '1 tablet', freq: '3 times/day', days: 5, qty: 15, price: 25, inst: 'Take strictly after full meal' },
+                          { name: 'Tramadol 50mg Capsules', dose: '1 capsule', freq: 'Every 8 hrs', days: 3, qty: 9, price: 65, inst: 'Take for moderate to severe pain' },
+                          { name: 'Omeprazole 20mg Capsules', dose: '1 capsule', freq: 'Twice daily', days: 14, qty: 28, price: 35, inst: 'Take 30 mins before breakfast' },
+                          { name: 'Cetirizine 10mg (Zyrtec)', dose: '1 tablet', freq: 'Once daily (Night)', days: 10, qty: 10, price: 30, inst: 'May cause mild drowsiness' },
+                          { name: 'Salbutamol Inhaler 100mcg', dose: '2 puffs', freq: 'Every 4-6 hrs PRN', days: 30, qty: 1, price: 160, inst: 'Inhale when wheezing or SOB' }
+                        ]
+                          .filter(d => !rxSearchFilter || d.name.toLowerCase().includes(rxSearchFilter.toLowerCase()))
+                          .map((drug, i) => (
+                            <button
+                              key={i}
+                              type="button"
+                              onClick={() => {
+                                const item: PrescriptionItem = {
+                                  medicineName: drug.name,
+                                  dose: drug.dose,
+                                  frequency: drug.freq,
+                                  durationDays: drug.days,
+                                  quantity: drug.qty,
+                                  unitPrice: drug.price,
+                                  instructions: drug.inst
+                                };
+                                if (rxMode === 'single') {
+                                  setRxItems([item]);
+                                } else {
+                                  setRxItems([...rxItems, item]);
+                                }
+                              }}
+                              className="px-2.5 py-1.5 bg-white border border-border-gray hover:border-emerald-500 hover:bg-emerald-50 rounded-lg text-xs font-semibold text-deep-navy transition-all flex items-center gap-1.5 shadow-sm"
+                            >
+                              <span>+ {drug.name}</span>
+                              <span className="font-mono text-[10px] text-muted-navy">({drug.price} ETB)</span>
+                            </button>
+                          ))}
+                      </div>
+
+                      {/* Custom Input Fields */}
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-2 text-xs">
+                        <div>
+                          <label className="block font-semibold text-deep-navy mb-1">Medication Name & Strength *</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Amoxicillin 500mg"
+                            value={newRx.medicineName}
+                            onChange={(e) => setNewRx({ ...newRx, medicineName: e.target.value })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none font-bold text-deep-navy"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-deep-navy mb-1">Dosage & Unit</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. 1 tablet / 5 ml"
+                            value={newRx.dose}
+                            onChange={(e) => setNewRx({ ...newRx, dose: e.target.value })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-deep-navy mb-1">Frequency</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. 3 times/day"
+                            value={newRx.frequency}
+                            onChange={(e) => setNewRx({ ...newRx, frequency: e.target.value })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-deep-navy mb-1">Duration (Days)</label>
+                          <input
+                            type="number"
+                            value={newRx.durationDays}
+                            onChange={(e) => setNewRx({ ...newRx, durationDays: Number(e.target.value) })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none font-mono"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-deep-navy mb-1">Total Quantity to Dispense</label>
+                          <input
+                            type="number"
+                            value={newRx.quantity}
+                            onChange={(e) => setNewRx({ ...newRx, quantity: Number(e.target.value) })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none font-mono"
+                          />
+                        </div>
+
+                        <div>
+                          <label className="block font-semibold text-deep-navy mb-1">Unit Price (ETB)</label>
+                          <input
+                            type="number"
+                            value={newRx.unitPrice}
+                            onChange={(e) => setNewRx({ ...newRx, unitPrice: Number(e.target.value) })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none font-mono"
+                          />
+                        </div>
+
+                        <div className="sm:col-span-2">
+                          <label className="block font-semibold text-deep-navy mb-1">Patient Directions / Instructions</label>
+                          <input
+                            type="text"
+                            placeholder="e.g. Take after meals with full glass of water"
+                            value={newRx.instructions}
+                            onChange={(e) => setNewRx({ ...newRx, instructions: e.target.value })}
+                            className="w-full p-2.5 bg-soft-gray border border-border-gray rounded-xl outline-none"
+                          />
+                        </div>
+
+                        <div className="flex items-end">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!newRx.medicineName.trim()) return;
+                              if (rxMode === 'single') {
+                                setRxItems([{ ...newRx }]);
+                              } else {
+                                setRxItems([...rxItems, { ...newRx }]);
+                              }
+                            }}
+                            className="w-full py-2.5 bg-deep-navy hover:bg-deep-navy/90 text-soft-aqua font-bold text-xs rounded-xl shadow transition-all flex items-center justify-center gap-1.5"
+                          >
+                            <Plus className="w-4 h-4" />
+                            <span>{rxMode === 'single' ? 'Set as Single Prescription' : '+ Add Medication to List'}</span>
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Dispatch Action Bar */}
+                    <div className="p-4 bg-emerald-50 rounded-2xl border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                      <div className="space-y-0.5">
+                        <div className="text-xs font-bold text-deep-navy">
+                          Prescription Mode: <span className="text-emerald-800 font-extrabold uppercase">{rxMode} Prescribing</span> ({rxItems.length} items)
+                        </div>
+                        <div className="text-[11px] text-muted-navy">
+                          Total Estimated Pharmacy Charge:{' '}
+                          <strong className="text-deep-navy font-bold text-xs">
+                            {rxItems.reduce((a, b) => a + (b.quantity * b.unitPrice), 0)} ETB
+                          </strong>{' '}
+                          (Bill automatically queued to Reception for settlement)
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2">
+                        {rxItems.length > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setShowExternalSlipModal(true)}
+                            className="px-4 py-2.5 bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-300 text-xs font-extrabold rounded-xl shadow-sm transition-all flex items-center justify-center gap-1.5"
+                            title="Download/Print prescription slip for patient to purchase at an outside community pharmacy"
+                          >
+                            <FileDown className="w-4 h-4 text-rose-700" />
+                            <span>📄 External Pharmacy Slip</span>
+                          </button>
+                        )}
+
+                        <button
+                          type="button"
+                          onClick={handleSendPrescriptionDirect}
+                          disabled={rxItems.length === 0}
+                          className="px-6 py-2.5 bg-emerald-700 hover:bg-emerald-800 disabled:bg-gray-300 disabled:cursor-not-allowed text-white text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-2"
+                        >
+                          <Pill className="w-4 h-4 text-emerald-200" />
+                          <span>
+                            {rxMode === 'single'
+                              ? '💊 Send 1 Prescription to Pharmacy'
+                              : `💊 Send All (${rxItems.length}) Prescriptions to Pharmacy`}
+                          </span>
+                        </button>
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1894,6 +2262,29 @@ export const DoctorDashboardPage: React.FC = () => {
             )}
           </div>
         </div>
+      )}
+
+      {/* External Prescription Slip Modal */}
+      {selectedVisit && (
+        <ExternalPrescriptionModal
+          isOpen={showExternalSlipModal}
+          onClose={() => setShowExternalSlipModal(false)}
+          prescription={{
+            _id: `rx-ext-${selectedVisit.patientId}`,
+            prescriptionId: `RX-EXT-${selectedVisit.patientId}`,
+            visitId: selectedVisit.visitId,
+            patientId: selectedVisit.patientId,
+            patientName: selectedVisit.patientName,
+            doctorId: 'u-4',
+            doctorName: 'Dr. Samuel Miller, MD',
+            items: rxItems,
+            totalPrice: rxItems.reduce((a, b) => a + (b.quantity * b.unitPrice), 0),
+            status: 'PENDING',
+            paymentStatus: 'UNPAID',
+            createdAt: new Date().toISOString()
+          }}
+          patient={patientDetails?.patient}
+        />
       )}
     </div>
   );

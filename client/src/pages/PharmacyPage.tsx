@@ -8,6 +8,7 @@ import {
 } from '../services/api';
 import { Prescription, Medicine } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
+import { ExternalPrescriptionModal } from '../components/ExternalPrescriptionModal';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
 import {
@@ -27,7 +28,9 @@ import {
   AlertCircle,
   RefreshCw,
   Layers,
-  Sparkles
+  Sparkles,
+  Download,
+  FileDown
 } from 'lucide-react';
 
 export const PharmacyPage: React.FC = () => {
@@ -68,6 +71,9 @@ export const PharmacyPage: React.FC = () => {
 
   // Printable Medication Label Modal
   const [showLabelModal, setShowLabelModal] = useState(false);
+
+  // External Prescription Modal for Out of Stock
+  const [showExternalSlipModal, setShowExternalSlipModal] = useState(false);
 
   const fetchData = async () => {
     try {
@@ -151,6 +157,15 @@ export const PharmacyPage: React.FC = () => {
 
   const lowStockCount = medicines.filter(m => m.stockQuantity <= m.minStockLevel).length;
   const outOfStockCount = medicines.filter(m => m.stockQuantity <= 0).length;
+
+  // Identify out-of-stock items in selected prescription
+  const outOfStockItems = useMemo(() => {
+    if (!selectedRx) return [];
+    return selectedRx.items.filter(item => {
+      const matched = medicines.find(m => m.name.toLowerCase() === item.medicineName.toLowerCase());
+      return !matched || matched.stockQuantity < item.quantity;
+    });
+  }, [selectedRx, medicines]);
 
   const handleDispense = async () => {
     if (!selectedRx) return;
@@ -401,17 +416,53 @@ export const PharmacyPage: React.FC = () => {
                       <div className="text-right flex flex-col items-end gap-1.5">
                         <span className="text-xs text-muted-navy font-semibold">Prescription Total Fee</span>
                         <span className="text-xl font-extrabold text-deep-navy">{selectedRx.totalPrice} ETB</span>
-                        {selectedRx.status === 'DISPENSED' && (
+                        <div className="flex items-center gap-2">
                           <button
-                            onClick={() => setShowLabelModal(true)}
-                            className="px-3 py-1.5 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all"
+                            onClick={() => setShowExternalSlipModal(true)}
+                            className="px-3 py-1.5 bg-rose-50 hover:bg-rose-100 text-rose-900 border border-rose-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all shadow-sm"
+                            title="Download/Print prescription for external retail pharmacy purchase"
                           >
-                            <Printer className="w-3.5 h-3.5" />
-                            <span>Print Dosage Slip</span>
+                            <FileDown className="w-3.5 h-3.5 text-rose-700" />
+                            <span>External Slip</span>
                           </button>
-                        )}
+                          {selectedRx.status === 'DISPENSED' && (
+                            <button
+                              onClick={() => setShowLabelModal(true)}
+                              className="px-3 py-1.5 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 border border-emerald-200 rounded-xl text-xs font-bold flex items-center gap-1.5 transition-all"
+                            >
+                              <Printer className="w-3.5 h-3.5" />
+                              <span>Print Dosage Slip</span>
+                            </button>
+                          )}
+                        </div>
                       </div>
                     </div>
+
+                    {/* OUT OF STOCK ALERT & EXTERNAL PRESCRIPTION DOWNLOAD BANNER */}
+                    {outOfStockItems.length > 0 && (
+                      <div className="p-4 bg-rose-50 border-2 border-rose-300 rounded-2xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-sm">
+                        <div className="flex items-start gap-3">
+                          <div className="p-2 bg-rose-100 text-rose-800 rounded-xl shrink-0 mt-0.5">
+                            <AlertTriangle className="w-5 h-5 text-rose-700" />
+                          </div>
+                          <div>
+                            <h4 className="text-xs font-extrabold text-rose-950 uppercase tracking-wide">
+                              ⚠️ Out of Stock Medication Detected ({outOfStockItems.length} item{outOfStockItems.length > 1 ? 's' : ''})
+                            </h4>
+                            <p className="text-xs text-rose-900 mt-0.5 leading-relaxed">
+                              Hospital pharmacy is out of stock for: <strong>{outOfStockItems.map(i => i.medicineName).join(', ')}</strong>. You can download and print an official stamped prescription slip for the patient to buy at another licensed community pharmacy.
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          onClick={() => setShowExternalSlipModal(true)}
+                          className="px-4 py-2.5 bg-rose-700 hover:bg-rose-800 text-white text-xs font-extrabold rounded-xl shadow-md transition-all flex items-center justify-center gap-1.5 shrink-0"
+                        >
+                          <FileDown className="w-4 h-4" />
+                          <span>📄 Download / Print External Slip</span>
+                        </button>
+                      </div>
+                    )}
 
                     {/* RECEPTION-ONLY PAYMENT LOCK WARNING BANNER */}
                     {selectedRx.paymentStatus !== 'PAID' ? (
@@ -1008,6 +1059,16 @@ export const PharmacyPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* External Prescription Order Modal for Out-of-Stock */}
+      {selectedRx && (
+        <ExternalPrescriptionModal
+          isOpen={showExternalSlipModal}
+          onClose={() => setShowExternalSlipModal(false)}
+          prescription={selectedRx}
+          outOfStockItems={outOfStockItems.length > 0 ? outOfStockItems : selectedRx.items}
+        />
       )}
     </div>
   );
