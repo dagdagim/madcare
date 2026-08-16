@@ -2,15 +2,16 @@
   "name": "medicare-hms",
   "version": "1.0.0",
   "description": "MediCare - Complete Web-based Hospital Management System",
-  "main": "server/src/app.ts",
+  "main": "server/dist/app.js",
   "scripts": {
     "install:all": "npm install && cd server && npm install && cd ../client && npm install",
+    "build:server": "cd server && npm install && npm run build",
+    "build:client": "cd client && npm install && npm run build",
+    "build": "npm run build:server && npm run build:client",
+    "start": "cd server && npm start",
     "dev:server": "cd server && npm run dev",
     "dev:client": "cd client && npm run dev",
-    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\"",
-    "build:server": "cd server && npm run build",
-    "build:client": "cd client && npm run build",
-    "build": "npm run build:server && npm run build:client"
+    "dev": "concurrently \"npm run dev:server\" \"npm run dev:client\""
   },
   "devDependencies": {
     "concurrently": "^8.2.2"
