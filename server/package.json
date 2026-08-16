@@ -5,6 +5,7 @@
   "main": "dist/app.js",
   "scripts": {
     "build": "tsc",
+    "postinstall": "tsc || true",
     "start": "node dist/app.js",
     "dev": "node dist/app.js"
   },
