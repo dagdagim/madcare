@@ -1,0 +1,74 @@
+// Lightweight embedded in-memory MongoDB-compatible query engine
+export class MemoryCollection<T extends Record<string, any>> {
+  private data: T[] = [];
+
+  async find(filter: any = {}): Promise<T[]> {
+    let result = [...this.data];
+    if (filter.department && filter.department !== 'All') {
+      result = result.filter(item => item.department === filter.department);
+    }
+    if (filter.status) {
+      result = result.filter(item => item.status === filter.status);
+    }
+    if (filter.paymentStatus) {
+      result = result.filter(item => item.paymentStatus === filter.paymentStatus);
+    }
+    if (filter.patientId) {
+      result = result.filter(item => item.patientId === filter.patientId);
+    }
+    if (filter.visitId) {
+      result = result.filter(item => item.visitId === filter.visitId);
+    }
+    return result;
+  }
+
+  async findOne(filter: any): Promise<T | null> {
+    const list = await this.find(filter);
+    return list.length > 0 ? list[0] : null;
+  }
+
+  async create(doc: any): Promise<T> {
+    const newDoc = {
+      _id: Math.random().toString(36).substring(2, 10),
+      createdAt: new Date(),
+      ...doc
+    };
+    this.data.push(newDoc);
+    return newDoc;
+  }
+
+  async insertMany(docs: any[]): Promise<T[]> {
+    const added: T[] = [];
+    for (const doc of docs) {
+      added.push(await this.create(doc));
+    }
+    return added;
+  }
+
+  async countDocuments(filter: any = {}): Promise<number> {
+    const list = await this.find(filter);
+    return list.length;
+  }
+
+  async updateOne(filter: any, update: any): Promise<void> {
+    const item = await this.findOne(filter);
+    if (item) {
+      if (update.$set) {
+        Object.assign(item, update.$set);
+      } else {
+        Object.assign(item, update);
+      }
+    }
+  }
+
+  async updateMany(filter: any, update: any): Promise<void> {
+    const list = await this.find(filter);
+    for (const item of list) {
+      if (update.$set) {
+        Object.assign(item, update.$set);
+      } else {
+        Object.assign(item, update);
+      }
+    }
+  }
+}
