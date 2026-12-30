@@ -210,7 +210,8 @@ export const createHospital = (box: HTMLElement, options: { labels: HTMLElement[
   const step = (now: number) => {
     frame = 0;
     if (!alive || !visible) return;
-    const dt = Math.min(0.05, (now - last) / 1000 || 0.016);
+    // On a busy computer the first frame can carry a time from before the start. Time never runs backwards here.
+    const dt = Math.min(0.05, Math.max(0, (now - last) / 1000) || 0.016);
     last = now;
     const ease = options.still ? 1 : 1 - Math.exp(-4.2 * dt);
     turn += (wantTurn - turn) * ease;
