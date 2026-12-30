@@ -1,0 +1,136 @@
+import { between, oneOf, repos } from '../config/repo';
+import { isDate, localDate } from '../config/hospitalTime';
+import { AuthRequest } from '../middleware/auth';
+import { chapaStatus, closeChapaLink } from '../services/chapa';
+import { SEXES } from '../services/patientDetails';
+import { AWAITING_PAYMENT, isSlot, joinTriage, REGISTRATION_FEE, registrationPaid } from '../services/registration';
+import { emitEvent } from '../sockets/socketHandler';
+import { newAppointment, newInvoice, newPatient, newVisit, recordAudit } from './apiControllers';
+import { openPayment } from './chapaControllers';
+import { findBy, handler, HttpError } from './clinicalControllers';
+
+const MINUTE = 60000;
+/** An online booking that is not paid by then is given up. */
+export const MINUTES_TO_PAY = 60;
+const money = (n: number) => Number(n.toFixed(2));
+const CLOSED = 'Online booking is closed right now, because Chapa cannot take the fee. Call the hospital or come to reception.';
+const takesMoney = ['super_admin', 'admin', 'receptionist', 'cashier', 'accountant'];
+
+const feeBill = (department: string) => ({
+  subtotal: REGISTRATION_FEE, insuranceCoveragePercent: 0, insuranceAmount: 0, patientAmount: REGISTRATION_FEE, paidAmount: 0, paymentStatus: 'UNPAID',
+  items: [{ description: `Registration and card fee (${department})`, quantity: 1, unitPrice: REGISTRATION_FEE, totalPrice: REGISTRATION_FEE, category: 'Registration' }]
+});
+
+/** At the desk. The visit waits for the registration fee, and the fee is billed to that visit. */
+const bookWithFee = async (patient: { patientId: string; patientName: string }, details: any) => {
+  const visit = await newVisit('A', { ...patient, visitType: 'Appointment', department: details.department, reasonForVisit: details.reason, status: 'WAITING_REGISTRATION_PAYMENT' });
+  const appointment = await newAppointment({ ...patient, ...details, visitId: visit.visitId });
+  // A new patient may already owe the card fee from registration. It is the same fee, so it is not asked twice.
+  const owed = (await repos.invoices.find({ patientId: patient.patientId, paymentStatus: oneOf(['UNPAID', 'PARTIAL']) }))
+    .find(i => (!i.visitId || i.visitId.startsWith('REG-')) && !i.orderId && i.items.some((x: any) => x.category === 'Registration'));
+  const invoice = owed ? await repos.invoices.updateOne({ invoiceId: owed.invoiceId }, { visitId: visit.visitId }) : await newInvoice({ ...feeBill(details.department), visitId: visit.visitId, ...patient });
+  return { visit, appointment, invoice };
+};
+
+/** At the desk the booking stands even when Chapa does not answer: the patient can pay in cash there. */
+const askAtDesk = async (req: AuthRequest, invoice: any) => {
+  if (!chapaStatus().ready) return { payment: null };
+  try {
+    return { payment: await openPayment(req, invoice, money(invoice.patientAmount - invoice.paidAmount), req.user!.name) };
+  } catch (err: any) {
+    console.error('[Bookings] No payment link:', err.message);
+    return { payment: await repos.chapaPayments.findOne({ invoiceId: invoice.invoiceId, status: 'PENDING' }), problem: err instanceof HttpError ? err.message : 'The payment link could not be made.' };
+  }
+};
+
+export const createAppointment = handler(async (req, res) => {
+  const { askFee, visitId, ...details } = req.body;
+  if (askFee && !takesMoney.includes(req.user!.role)) throw new HttpError(403, 'Only the front desk can ask for the registration fee.');
+  if (askFee && (!isDate(details.date) || !isSlot(details.timeSlot))) throw new HttpError(400, 'Choose a day and a time.');
+  const { patientId } = details;
+  const patient = askFee && await findBy(repos.patients, 'patientId', patientId, 'Patient');
+  const booked = askFee ? await bookWithFee({ patientId, patientName: patient.fullName }, { ...details, department: details.department || 'General Medicine', reason: details.reason || 'Appointment' }) : { appointment: await newAppointment(details), invoice: null };
+  const { appointment, invoice } = booked;
+  await recordAudit(req, 'CREATE_APPOINTMENT', `Scheduled appointment ${appointment.appointmentId} on ${appointment.date}`, patientId);
+  const fee = askFee ? { invoice, test: chapaStatus().test, ...await askAtDesk(req, invoice) } : {};
+  emitEvent('appointment-booked', { appointment, message: `New appointment: ${appointment.patientName} (${appointment.department}) on ${appointment.date}` });
+  emitEvent('queue-update', { type: 'appointment', data: appointment });
+  return res.status(201).json({ ...appointment, ...fee });
+});
+
+/** Can patients book online now? Only when Chapa can take the fee. */
+export const getPublicBooking = handler(async (_req, res) => res.json({ open: chapaStatus().ready, test: chapaStatus().test, fee: REGISTRATION_FEE, minutesToPay: MINUTES_TO_PAY }));
+
+/** Gives up a booking that was not paid. Does nothing while Chapa does not say whether it was. */
+const giveUp = async (appointment: any, bill: any) => {
+  if (bill?.paymentStatus === 'PAID') return void await registrationPaid(bill); // Paid, but the server stopped before it was confirmed.
+  if (bill) {
+    if (['PAID', 'UNKNOWN'].includes(await closeChapaLink(bill.invoiceId))) return;
+    if (!await repos.invoices.updateOne({ invoiceId: bill.invoiceId, paymentStatus: 'UNPAID' }, { paymentStatus: 'CANCELLED' })) return;
+  }
+  await repos.appointments.updateOne({ appointmentId: appointment.appointmentId, status: AWAITING_PAYMENT }, { status: 'Cancelled' });
+};
+
+export const dropUnpaidBookings = async (olderThan = new Date(Date.now() - MINUTES_TO_PAY * MINUTE)) => {
+  for (const a of await repos.appointments.find({ status: AWAITING_PAYMENT, createdAt: between(new Date(0), olderThan) })) await giveUp(a, await repos.invoices.findOne({ orderId: a.appointmentId }));
+};
+
+let dropping = false;
+export const startDroppingUnpaid = () => setInterval(async () => {
+  if (dropping) return;
+  dropping = true;
+  try {
+    await dropUnpaidBookings();
+  } catch (err: any) {
+    console.error('[Bookings]', err.message);
+  } finally {
+    dropping = false;
+  }
+}, MINUTE).unref();
+
+export const createPublicAppointment = handler(async (req, res) => {
+  if (!chapaStatus().ready) throw new HttpError(503, CLOSED);
+  const { patientName, patientPhone, patientEmail, gender, age } = req.body;
+  if (!patientName || !patientPhone) throw new HttpError(400, 'Patient full name and phone number are required.');
+  if (!SEXES.includes(gender)) throw new HttpError(400, 'Choose the patient’s sex.');
+  const date = req.body.date || localDate(), timeSlot = req.body.timeSlot || '09:00 AM';
+  // These two are repeated in the text message, so nothing else may be written in them.
+  if (!isDate(date) || date < localDate() || !isSlot(timeSlot)) throw new HttpError(400, 'Choose a day and a time.');
+
+  const years = Number(age) || 30;
+  const patientId = req.body.patientId
+    || (await repos.patients.findOne({ phone: patientPhone }))?.patientId
+    || (await newPatient({
+      fullName: patientName, phone: patientPhone, email: patientEmail || '', gender,
+      age: years, dob: `${new Date().getFullYear() - years}-01-01`, emergencyContactName: 'Self', emergencyContactPhone: patientPhone,
+      bloodGroup: 'Unknown', allergies: [], chronicConditions: []
+    })).patientId;
+
+  const department = req.body.department || 'General Medicine';
+  const appointment = await newAppointment({
+    patientId, patientName, doctorId: req.body.doctorId || 'doc-1', doctorName: req.body.doctorName || 'Attending Physician',
+    department, date, timeSlot, reason: req.body.reason || 'Online Consultation Booking', status: AWAITING_PAYMENT
+  });
+  const invoice = await newInvoice({ ...feeBill(department), orderId: appointment.appointmentId, patientId, patientName });
+  let payment: any;
+  try {
+    payment = await openPayment(req, invoice, REGISTRATION_FEE, 'Online booking');
+  } catch (err: any) {
+    console.error('[Bookings] No payment link:', err.message);
+    await giveUp(appointment, invoice);
+    throw new HttpError(503, CLOSED);
+  }
+  // Not booked yet, so no appointment number. It comes with the payment.
+  return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status, test: chapaStatus().test, minutesToPay: MINUTES_TO_PAY });
+});
+
+/** The patient is here. Used when they come on another day than booked, or before the list has let them in. */
+export const checkInAppointment = handler(async (req, res) => {
+  const appointment = await findBy(repos.appointments, 'appointmentId', req.params.id, 'Appointment');
+  const visit = appointment.visitId && await repos.visits.findOne({ visitId: appointment.visitId });
+  if (!visit) throw new HttpError(409, 'This booking has no visit yet. Start one from the patient’s file.');
+  if (visit.status === 'WAITING_REGISTRATION_PAYMENT') throw new HttpError(409, 'The registration fee is not paid yet.');
+  const joined = visit.status === 'REGISTERED' ? await joinTriage(visit, appointment) : null;
+  if (joined) await recordAudit(req, 'CHECK_IN', `${appointment.appointmentId} checked in, token ${visit.queueToken}`, visit.patientId);
+  return res.json(joined || await repos.visits.findOne({ visitId: visit.visitId }));
+});

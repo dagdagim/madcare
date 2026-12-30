@@ -14,6 +14,8 @@ const socketHandler_1 = require("./sockets/socketHandler");
 const apiRoutes_1 = __importDefault(require("./routes/apiRoutes"));
 const live_1 = require("./config/live");
 const reminderControllers_1 = require("./controllers/reminderControllers");
+const registration_1 = require("./services/registration");
+const bookingControllers_1 = require("./controllers/bookingControllers");
 const chapaControllers_1 = require("./controllers/chapaControllers");
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
@@ -51,6 +53,8 @@ const startServer = async () => {
     server.listen(PORT, () => console.log(`MediCare server is running on port ${PORT}. Health check: http://localhost:${PORT}/health`));
     (0, reminderControllers_1.startReminders)();
     (0, chapaControllers_1.startChapaChecks)();
+    (0, registration_1.startBookings)();
+    (0, bookingControllers_1.startDroppingUnpaid)();
 };
 process.on('uncaughtException', (err) => {
     console.error('[Process] Uncaught Exception:', err);

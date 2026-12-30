@@ -274,6 +274,8 @@ exports.chapaPayments = (0, pg_core_1.pgTable)('chapa_payments', {
 exports.appointments = (0, pg_core_1.pgTable)('appointments', {
     ...base(),
     appointmentId: (0, pg_core_1.text)().notNull().unique(),
+    /** The visit that waits for this appointment. Empty for a follow-up without a registration fee. */
+    visitId: (0, pg_core_1.text)().references(() => exports.visits.visitId),
     patientId: patientRef(),
     patientName: (0, pg_core_1.text)().notNull(),
     doctorId: (0, pg_core_1.text)().notNull().default('doc-1'),
@@ -287,7 +289,7 @@ exports.appointments = (0, pg_core_1.pgTable)('appointments', {
     reminderAt: moment(),
     reminderAttempts: (0, pg_core_1.doublePrecision)(),
     createdAt: created()
-}, t => [(0, pg_core_1.index)().on(t.patientId), (0, pg_core_1.index)().on(t.date)]);
+}, t => [(0, pg_core_1.index)().on(t.patientId), (0, pg_core_1.index)().on(t.date), (0, pg_core_1.index)().on(t.visitId)]);
 exports.admissions = (0, pg_core_1.pgTable)('admissions', {
     ...base(),
     admissionId: (0, pg_core_1.text)().notNull().unique(),

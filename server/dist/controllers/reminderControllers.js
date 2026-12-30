@@ -61,7 +61,7 @@ exports.startReminders = startReminders;
 exports.getReminders = (0, clinicalControllers_1.handler)(async (_req, res) => {
     const list = await tomorrows();
     const patients = await repo_1.repos.patients.find({ patientId: (0, repo_1.oneOf)(list.map(a => a.patientId)) });
-    const messages = await repo_1.repos.smsMessages.find();
+    const messages = await repo_1.repos.smsMessages.find({ purpose: 'APPOINTMENT_REMINDER' });
     return res.json({
         ...(0, sms_1.smsStatus)(), date: (0, hospitalTime_1.addDays)((0, hospitalTime_1.localDate)(), 1), sendsFrom: SEND_FROM_HOUR, sendsUntil: SEND_UNTIL_HOUR,
         appointments: list.map(a => {

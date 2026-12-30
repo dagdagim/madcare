@@ -5,6 +5,7 @@ import { atLeast, createNumbered, not, oneOf, plus, Repo, repos } from '../confi
 import { checkPrescription, SafetyAlert } from '../services/prescriptionSafety';
 import { analytesFor, askedFor, flagFor, readingFor } from '../services/labReference';
 import { closeChapaLink } from '../services/chapa';
+import { registrationPaid } from '../services/registration';
 import { confirmBloodGroup } from '../services/patientDetails';
 import { wrongSexTests } from '../services/sexCheck';
 import { HttpError } from '../config/httpError';
@@ -601,9 +602,10 @@ export const dispensePrescription = handler(async (req, res) => {
 // --------------------------------------------------------
 const hasCategory = (invoice: any, category: string) => (invoice.items || []).some((i: any) => i.category === category);
 
-/** A paid bill unlocks only what it paid for. */
+/** A paid bill unlocks only what it paid for. Returns the booking when it paid for one. */
 export const releasePaidServices = async (invoice: any) => {
   const { orderId, visitId, patientId, patientName } = invoice;
+  let booking: any = null;
   // Bills created before orders were linked fall back to the same visit and the same department.
   const scope = orderId ? null : visitId ? { visitId, paymentStatus: 'UNPAID' } : null;
 
@@ -629,13 +631,10 @@ export const releasePaidServices = async (invoice: any) => {
     emitEvent('pharmacy-rx-paid', { visitId, patientId, patientName, invoiceId: invoice.invoiceId, message: `Medicine bill paid for ${patientName}` }, 'pharmacy-room');
   }
   if (hasCategory(invoice, 'Registration')) {
-    await repos.visits.updateMany({ patientId, status: 'WAITING_REGISTRATION_PAYMENT' }, { status: 'WAITING_TRIAGE' });
-    const today = localDate();
-    const due = (await repos.appointments.find({ patientId, status: 'Scheduled' })).filter(a => a.date <= today);
-    for (const a of due) await repos.appointments.updateOne({ appointmentId: a.appointmentId }, { status: 'Checked-In' });
-    emitEvent('triage-unlocked', { patientId, patientName, message: `${patientName} has paid registration and can go to triage` });
+    booking = await registrationPaid(invoice);
   }
   emitEvent('queue-update', { visitId, message: `Bill ${invoice.invoiceId} paid for ${patientName}` });
+  return booking;
 };
 
 /** Before a bill is paid another way or cancelled, so the patient does not pay for it a second time on the phone. */

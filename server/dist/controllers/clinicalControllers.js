@@ -1,11 +1,11 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.payRadiologyOrder = exports.payLabOrder = exports.processPayment = exports.releasePaidServices = exports.dispensePrescription = exports.cancelPrescription = exports.createPrescription = exports.giveFromStock = exports.correctStock = exports.setMedicinePrice = exports.previewPrescription = exports.activeMedicines = exports.submitRadiologyReport = exports.acknowledgeCritical = exports.getCriticalResults = exports.getLabReference = exports.submitLabResults = exports.createRadiologyOrder = exports.createLabOrder = exports.getMyChart = exports.getPatientChart = exports.completeTreatment = exports.getPendingTreatments = exports.completeVisit = exports.saveVisitNote = exports.findBy = exports.text = exports.handler = exports.HttpError = void 0;
-const hospitalTime_1 = require("../config/hospitalTime");
 const repo_1 = require("../config/repo");
 const prescriptionSafety_1 = require("../services/prescriptionSafety");
 const labReference_1 = require("../services/labReference");
 const chapa_1 = require("../services/chapa");
+const registration_1 = require("../services/registration");
 const patientDetails_1 = require("../services/patientDetails");
 const sexCheck_1 = require("../services/sexCheck");
 const httpError_1 = require("../config/httpError");
@@ -608,9 +608,10 @@ exports.dispensePrescription = (0, exports.handler)(async (req, res) => {
 // Payments
 // --------------------------------------------------------
 const hasCategory = (invoice, category) => (invoice.items || []).some((i) => i.category === category);
-/** A paid bill unlocks only what it paid for. */
+/** A paid bill unlocks only what it paid for. Returns the booking when it paid for one. */
 const releasePaidServices = async (invoice) => {
     const { orderId, visitId, patientId, patientName } = invoice;
+    let booking = null;
     // Bills created before orders were linked fall back to the same visit and the same department.
     const scope = orderId ? null : visitId ? { visitId, paymentStatus: 'UNPAID' } : null;
     if (hasCategory(invoice, 'Laboratory')) {
@@ -636,14 +637,10 @@ const releasePaidServices = async (invoice) => {
         (0, socketHandler_1.emitEvent)('pharmacy-rx-paid', { visitId, patientId, patientName, invoiceId: invoice.invoiceId, message: `Medicine bill paid for ${patientName}` }, 'pharmacy-room');
     }
     if (hasCategory(invoice, 'Registration')) {
-        await repo_1.repos.visits.updateMany({ patientId, status: 'WAITING_REGISTRATION_PAYMENT' }, { status: 'WAITING_TRIAGE' });
-        const today = (0, hospitalTime_1.localDate)();
-        const due = (await repo_1.repos.appointments.find({ patientId, status: 'Scheduled' })).filter(a => a.date <= today);
-        for (const a of due)
-            await repo_1.repos.appointments.updateOne({ appointmentId: a.appointmentId }, { status: 'Checked-In' });
-        (0, socketHandler_1.emitEvent)('triage-unlocked', { patientId, patientName, message: `${patientName} has paid registration and can go to triage` });
+        booking = await (0, registration_1.registrationPaid)(invoice);
     }
     (0, socketHandler_1.emitEvent)('queue-update', { visitId, message: `Bill ${invoice.invoiceId} paid for ${patientName}` });
+    return booking;
 };
 exports.releasePaidServices = releasePaidServices;
 /** Before a bill is paid another way or cancelled, so the patient does not pay for it a second time on the phone. */

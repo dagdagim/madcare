@@ -12,6 +12,7 @@ const TONES = {
 const STATUS: Record<string, [string, keyof typeof TONES]> = {
   WAITING_REGISTRATION_PAYMENT: ['Registration unpaid', 'stop'],
   REGISTERED: ['Registered', 'waiting'],
+  'Awaiting payment': ['Not paid yet', 'stop'],
   WAITING_TRIAGE: ['Waiting for triage', 'waiting'],
   TRIAGE_COMPLETED: ['Waiting for doctor', 'waiting'],
   WAITING_DOCTOR: ['Waiting for doctor', 'waiting'],

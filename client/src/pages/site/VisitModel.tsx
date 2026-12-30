@@ -3,7 +3,7 @@ import { Pause, Play } from 'lucide-react';
 import type { Hospital } from '../../three/hospital';
 
 const STATIONS = [
-  { name: 'Reception', am: 'እንግዳ መቀበያ', text: 'Give your phone number, pay the card fee and take your ticket.' },
+  { name: 'Reception', am: 'እንግዳ መቀበያ', text: 'Show your number, or pay the card fee here if you did not book online, and take your ticket.' },
   { name: 'Triage', am: 'ትሪያጅ', text: 'A nurse checks your temperature, blood pressure and pulse. The sickest people go first.' },
   { name: 'Doctor', am: 'ሐኪም', text: 'The doctor reads your record, examines you and explains what you need.' },
   { name: 'Laboratory', am: 'ላቦራቶሪ', text: 'Blood tests and scans are done in this building. Results go straight to the doctor.' },

@@ -317,6 +317,7 @@ export interface IChapaResult { payment: IChapaPayment; invoice: IInvoice; lastT
 export interface IAppointment {
   _id: string;
   appointmentId: string;
+  visitId?: string;
   patientId: string;
   patientName: string;
   doctorId: string;
@@ -329,6 +330,12 @@ export interface IAppointment {
   createdAt: string;
 }
 export type Appointment = IAppointment;
+/** What the desk gets back when it also asked for the registration fee. */
+export interface IBookedWithFee extends IAppointment { invoice?: IInvoice; payment?: IChapaPayment | null; problem?: string; test?: boolean }
+/** An online booking before its fee is paid. The appointment number comes with the payment. */
+export interface IPublicBooking { txRef: string; checkoutUrl: string; amount: number; status: IChapaPayment['status']; test: boolean; minutesToPay: number }
+export interface IPublicPayment { status: IChapaPayment['status']; appointmentId?: string; texted?: boolean }
+export interface IBookingState { open: boolean; test: boolean; fee: number; minutesToPay: number }
 
 export interface IAdmission {
   _id: string;
@@ -474,7 +481,7 @@ export interface IPatientDetails { gender?: string; bloodGroup?: string; heightC
 export interface IDisplay { calls: IRoomCall[]; now: string; onScreen: number; waiting: { triage: number; doctor: number; pharmacy: number } }
 export interface IPatientNumber { ready: boolean; test: boolean; phoneOk: boolean; text: string; last: { status: string; at: string } | null }
 export interface IReminders {
-  provider: string; known: boolean; missing: string[]; ready: boolean; date: string; sendsFrom: number; sendsUntil: number; example: string;
+  provider: string; test: boolean; known: boolean; missing: string[]; ready: boolean; date: string; sendsFrom: number; sendsUntil: number; example: string;
   appointments: Array<{ appointmentId: string; patientName: string; timeSlot: string; phone: string; phoneOk: boolean; status: string | null; error?: string }>;
 }
 export type Cells = Record<string, number>;

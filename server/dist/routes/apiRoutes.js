@@ -10,6 +10,7 @@ const displayControllers_1 = require("../controllers/displayControllers");
 const reminderControllers_1 = require("../controllers/reminderControllers");
 const accountControllers_1 = require("../controllers/accountControllers");
 const patientNumberController_1 = require("../controllers/patientNumberController");
+const bookingControllers_1 = require("../controllers/bookingControllers");
 const chapaControllers_1 = require("../controllers/chapaControllers");
 const ministryReportController_1 = require("../controllers/ministryReportController");
 const router = (0, express_1.Router)();
@@ -95,10 +96,13 @@ router.get('/billing/chapa/:txRef', auth_1.verifyToken, cashDesk, chapaControlle
 router.post('/billing/chapa/:txRef/cancel', auth_1.verifyToken, cashDesk, chapaControllers_1.cancelChapa);
 router.post('/billing/chapa/:txRef/refunded', auth_1.verifyToken, (0, auth_1.requireRole)(['cashier', 'accountant']), chapaControllers_1.chapaRefunded);
 router.all('/public/chapa', chapaControllers_1.chapaCalled);
+router.get('/public/payments/:txRef', chapaControllers_1.getPublicPayment);
 // Appointments
 router.get('/appointments', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getAppointments);
-router.post('/appointments', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.createAppointment);
-router.post('/public/appointments', apiControllers_1.createPublicAppointment);
+router.post('/appointments', auth_1.verifyToken, auth_1.staffOnly, bookingControllers_1.createAppointment);
+router.post('/appointments/:id/check-in', auth_1.verifyToken, cashDesk, bookingControllers_1.checkInAppointment);
+router.get('/public/booking', bookingControllers_1.getPublicBooking);
+router.post('/public/appointments', bookingControllers_1.createPublicAppointment);
 // Appointment reminders by SMS
 router.get('/reminders', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), reminderControllers_1.getReminders);
 router.post('/reminders/run', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), reminderControllers_1.runReminders);

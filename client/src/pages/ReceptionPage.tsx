@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, IdCard, Search, UserPlus } from 'lucide-react';
-import { createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi, savePatientDetailsApi } from '../services/api';
+import { checkInApi, createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi, savePatientDetailsApi } from '../services/api';
 import { SexPicker } from '../components/SexPicker';
 import { Appointment, Invoice, Patient, Visit } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
@@ -14,6 +14,7 @@ import { ListDetail } from '../components/ListDetail';
 import { useSocket } from '../context/SocketContext';
 import { errorText, notify } from '../utils/notify';
 import { known } from '../clinical/pathway';
+import { feeOwed } from '../clinical/booking';
 import { clock, hospitalDate, niceDate } from '../clinical/hospitalDay';
 
 const DEPARTMENTS = ['General Medicine', 'Pediatrics & Child Health', 'Obstetrics & Maternal Care', 'Orthopedics & Trauma', 'Radiology & Imaging'];
@@ -48,6 +49,8 @@ export const ReceptionPage: React.FC = () => {
   // After registration the patient first gets the number, then pays the card fee.
   const [giving, setGiving] = useState<{ patient: Patient; bill?: Invoice } | null>(null);
   const [receipt, setReceipt] = useState<Invoice | null>(null);
+  // The booking whose patient stands at the desk while the fee is being paid.
+  const [arriving, setArriving] = useState<Appointment | null>(null);
   const [dialog, setDialog] = useState<'' | 'patient' | 'visit' | 'emergency'>('');
   const [form, setForm] = useState(NEW_PATIENT);
   const [emergency, setEmergency] = useState(EMERGENCY);
@@ -189,10 +192,15 @@ export const ReceptionPage: React.FC = () => {
 
   const unpaid = invoices.filter(i => ['UNPAID', 'PARTIAL'].includes(i.paymentStatus));
   const arrivals = appointments.filter(a => a.status === 'Scheduled').sort((a, b) => a.date.localeCompare(b.date));
-  const registrationBill = (patientId: string) => unpaid.find(i => i.patientId === patientId && i.items.some(x => x.category === 'Registration'));
+  const letIn = (a: Appointment) => run(async () => {
+    const { data } = await checkInApi(a.appointmentId);
+    notify.success(`${a.patientName} is on the triage list. Token ${data.queueToken}.`, data.queueToken);
+    await loadDesk();
+  }, 'The patient was not checked in.');
   const checkIn = (a: Appointment) => {
-    const bill = registrationBill(a.patientId);
-    if (bill) return setPaying(bill);
+    const bill = feeOwed(a, invoices);
+    if (bill) { setArriving(a.visitId ? a : null); return setPaying(bill); }
+    if (a.visitId) return letIn(a);
     setTab('patients');
     setQuery(a.patientId);
     search(a.patientId);
@@ -267,7 +275,8 @@ export const ReceptionPage: React.FC = () => {
           {arrivals.map(a => <li key={a.appointmentId} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
             <span className="flex-1 basis-60"><strong>{a.patientName}</strong><span className="block text-muted-navy">{a.reason}, {a.doctorName}</span></span>
             <span className={a.date === localToday() ? 'font-bold text-brand-700' : ''}>{a.date === localToday() ? 'Today' : niceDate(a.date)}, {a.timeSlot}</span>
-            <button className="btn btn-sm btn-primary" onClick={() => checkIn(a)}>Check in</button></li>)}
+            {a.visitId && !feeOwed(a, invoices) && <StatusBadge status="PAID" />}
+            <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => checkIn(a)}>Check in</button></li>)}
           {!arrivals.length && <li className="py-10 text-center text-sm text-muted-navy">No booked appointments are waiting.</li>}
         </ul></section>
       )}
@@ -338,7 +347,7 @@ export const ReceptionPage: React.FC = () => {
         </Modal>
       )}
       {giving && <PatientNumberDialog patient={giving.patient} onClose={() => { if (giving.bill) setPaying(giving.bill); setGiving(null); }} />}
-      {paying && <PaymentDialog invoice={paying} onClose={() => setPaying(null)} onPaid={paid => { setPaying(null); setReceipt(paid); loadDesk(); if (openId) openFile(openId); }} />}
+      {paying && <PaymentDialog invoice={paying} onClose={() => { setPaying(null); setArriving(null); }} onPaid={paid => { setPaying(null); setReceipt(paid); if (arriving && paid.paymentStatus === 'PAID') letIn(arriving); else loadDesk(); setArriving(null); if (openId) openFile(openId); }} />}
       {receipt && <Receipt invoice={receipt} onClose={() => setReceipt(null)} />}
     </div>
   );

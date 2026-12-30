@@ -19,9 +19,9 @@ const find = async (id: string) => {
 /** What reception needs to know before choosing: can a text be sent, what does it say, and was one sent already. */
 export const getPatientNumber = handler(async (req, res) => {
   const patient = await find(req.params.id);
-  const { provider, ready } = smsStatus();
+  const { test, ready } = smsStatus();
   const last = (await repos.smsMessages.find({ patientId: patient.patientId, purpose: PURPOSE }, { limit: 1 }))[0];
-  return res.json({ ready, test: provider === 'test', phoneOk: !!mobileNumber(patient.phone), text: patientNumberText(patient), last: last ? { status: last.status, at: last.createdAt } : null });
+  return res.json({ ready, test, phoneOk: !!mobileNumber(patient.phone), text: patientNumberText(patient), last: last ? { status: last.status, at: last.createdAt } : null });
 });
 
 const sending = new Set<string>();

@@ -4,6 +4,9 @@ import { atLeast, oneOf, repos } from '../config/repo';
 import { db } from '../db/client';
 import { chapaPayments, invoices } from '../db/schema';
 import { ChapaError, chapaStatus, closeChapaLink, lookUp, openCheckout } from '../services/chapa';
+import { BOOKING_PAID, textBookingPaid } from '../services/bookingText';
+import { localDate } from '../config/hospitalTime';
+import { AuthRequest } from '../middleware/auth';
 import { emitEvent } from '../sockets/socketHandler';
 import { recordAudit } from './apiControllers';
 import { findBy, handler, HttpError, releasePaidServices } from './clinicalControllers';
@@ -48,7 +51,10 @@ const checkPayment = async (txRef: string) => {
 
   const after = await repos.chapaPayments.findOne({ txRef });
   if (paidBill) {
-    if (paidBill.paymentStatus === 'PAID') await releasePaidServices(paidBill);
+    if (paidBill.paymentStatus === 'PAID') {
+      const booking = await releasePaidServices(paidBill);
+      if (booking) await textBookingPaid(booking, after.amount).catch(err => console.error('[Bookings] No text:', err.message));
+    }
     else emitEvent('queue-update', { message: `Part of bill ${paidBill.invoiceId} was paid` });
     await recordAudit(byChapa, 'PROCESS_PAYMENT', `Received ${after.amount} ETB via Chapa for ${paidBill.invoiceId}, reference ${after.reference || txRef}`, paidBill.patientId);
   } else if (after.status === 'REVIEW') {
@@ -91,21 +97,27 @@ export const startChapa = handler(async (req, res) => {
   if (!Number.isFinite(amount) || amount < 1 || amount !== money(amount)) throw new HttpError(400, 'Enter an amount of at least 1 ETB.');
   if (amount > balance) throw new HttpError(400, `The amount is more than the ${balance} ETB still owed.`);
 
+  return res.status(201).json(await shown({ payment: await openPayment(req, bill, amount, req.user!.name) }));
+});
+
+/** Makes the link for a bill that has no open one. */
+export const openPayment = async (req: AuthRequest, bill: any, amount: number, startedBy: string) => {
+  const { invoiceId } = bill;
   const txRef = `medcare-${randomUUID()}`;
   try {
-    await repos.chapaPayments.create({ txRef, invoiceId, amount, startedBy: req.user!.name });
+    await repos.chapaPayments.create({ txRef, invoiceId, amount, startedBy });
   } catch (err: any) {
     throw err?.code === 'DUPLICATE' ? new HttpError(409, 'The payment is being prepared.') : err;
   }
   try {
     const payment = await repos.chapaPayments.updateOne({ txRef }, { checkoutUrl: await openCheckout({ txRef, invoiceId, amount }) });
     await recordAudit(req, 'START_CHAPA', `Asked for ${amount} ETB with Chapa for ${invoiceId}`, bill.patientId);
-    return res.status(201).json(await shown({ payment }));
+    return payment;
   } catch (err: any) {
     await repos.chapaPayments.updateOne({ txRef }, { status: 'CANCELLED', note: err.message });
     throw err instanceof ChapaError ? new HttpError(502, err.message) : err;
   }
-});
+};
 
 /** The payment screen asks this every few seconds. */
 export const getChapaPayment = handler(async (req, res) => res.json(await shown(await viaChapa(checkPayment(req.params.txRef)))));
@@ -116,6 +128,20 @@ export const cancelChapa = handler(async (req, res) => {
   if (closed === 'UNKNOWN') throw new HttpError(502, 'Chapa did not answer, so the payment is still open. Try again.');
   if (closed === 'CLOSED') await recordAudit(req, 'CANCEL_CHAPA', `Stopped the Chapa payment for ${invoiceId}`);
   return res.json(await shown(closed === 'PAID' ? await viaChapa(checkPayment(txRef)) : { payment: await repos.chapaPayments.findOne({ txRef }) }));
+});
+
+/** The booking page of a patient who is not signed in. The reference cannot be guessed. The patient ID goes only to the phone in the patient's file. */
+export const getPublicPayment = handler(async (req, res) => {
+  let payment = await findBy(repos.chapaPayments, 'txRef', req.params.txRef, 'Payment');
+  if (payment.status === 'PENDING' && !(payment.checkedAt > ago(3000))) {
+    // While Chapa does not answer, the page keeps waiting.
+    payment = await checkPayment(payment.txRef).then(r => r.payment, () => payment);
+  }
+  if (payment.status !== 'PAID') return res.json({ status: payment.status });
+  const bill = await repos.invoices.findOne({ invoiceId: payment.invoiceId });
+  const appointment = bill.orderId ? await repos.appointments.findOne({ appointmentId: bill.orderId }) : null;
+  const texted = appointment && await repos.smsMessages.findOne({ appointmentId: appointment.appointmentId, purpose: BOOKING_PAID, status: 'SENT' });
+  return res.json({ status: payment.status, appointmentId: appointment?.appointmentId, texted: !!texted });
 });
 
 /** Records that a person gave the money back. The refund itself is made in the Chapa dashboard or in cash. */
@@ -133,14 +159,21 @@ export const chapaCalled = handler(async (req, res) => {
   return res.json({ received: true });
 });
 
-/** Finds payments whose screen was closed and whose message from Chapa never came. Older links are closed after a day. */
+/** A link that came with a booking can be used until the appointment day is over. */
+const stillBooked = async (invoiceId: string) => {
+  const bill = await repos.invoices.findOne({ invoiceId });
+  const appointment = bill?.visitId && await repos.appointments.findOne({ visitId: bill.visitId });
+  return !!appointment && appointment.date >= localDate();
+};
+
+/** Finds payments whose screen was closed and whose message from Chapa never came. Other links are closed after a day. */
 const checkOpenPayments = async () => {
-  const recent = await repos.chapaPayments.find({ status: oneOf(['PENDING', 'CANCELLED']), createdAt: atLeast(ago(7 * 24 * 60 * MINUTE)) });
+  const recent = await repos.chapaPayments.find({ any: [{ status: 'PENDING' }, { status: 'CANCELLED', createdAt: atLeast(ago(7 * 24 * 60 * MINUTE)) }] });
   for (const p of recent) {
     const everyMinute = p.status === 'PENDING' && p.createdAt > ago(60 * MINUTE);
     if (!p.checkoutUrl || p.checkedAt > ago(everyMinute ? MINUTE / 2 : 60 * MINUTE)) continue;
     const { payment } = await checkPayment(p.txRef);
-    if (payment.status === 'PENDING' && p.createdAt < ago(24 * 60 * MINUTE)) await closeChapaLink(p.invoiceId);
+    if (payment.status === 'PENDING' && p.createdAt < ago(24 * 60 * MINUTE) && !await stillBooked(p.invoiceId)) await closeChapaLink(p.invoiceId);
   }
 };
 

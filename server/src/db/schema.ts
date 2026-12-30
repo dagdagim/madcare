@@ -287,6 +287,8 @@ export const chapaPayments = pgTable('chapa_payments', {
 export const appointments = pgTable('appointments', {
   ...base(),
   appointmentId: text().notNull().unique(),
+  /** The visit that waits for this appointment. Empty for a follow-up without a registration fee. */
+  visitId: text().references(() => visits.visitId),
   patientId: patientRef(),
   patientName: text().notNull(),
   doctorId: text().notNull().default('doc-1'),
@@ -300,7 +302,7 @@ export const appointments = pgTable('appointments', {
   reminderAt: moment(),
   reminderAttempts: doublePrecision(),
   createdAt: created()
-}, t => [index().on(t.patientId), index().on(t.date)]);
+}, t => [index().on(t.patientId), index().on(t.date), index().on(t.visitId)]);
 
 export const admissions = pgTable('admissions', {
   ...base(),

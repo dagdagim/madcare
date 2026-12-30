@@ -18,6 +18,10 @@ import {
   IChapa,
   IChapaPayment,
   IChapaResult,
+  IBookedWithFee,
+  IPublicBooking,
+  IPublicPayment,
+  IBookingState,
   IAppointment,
   IAdmission,
   IAdminStats,
@@ -154,8 +158,11 @@ export const chapaRefundedApi = (txRef: string) => api.post<IChapaPayment>(`/bil
 
 // Appointments
 export const getAppointmentsApi = () => api.get<IAppointment[]>('/appointments');
-export const createAppointmentApi = (data: Partial<IAppointment>) => api.post<IAppointment>('/appointments', data);
-export const createPublicAppointmentApi = (data: any) => api.post<IAppointment>('/public/appointments', data);
+export const createAppointmentApi = (data: Partial<IAppointment> & { askFee?: boolean }) => api.post<IBookedWithFee>('/appointments', data);
+export const checkInApi = (appointmentId: string) => api.post<IVisit>(`/appointments/${appointmentId}/check-in`);
+export const createPublicAppointmentApi = (data: any) => api.post<IPublicBooking>('/public/appointments', data);
+export const publicPaymentApi = (txRef: string) => api.get<IPublicPayment>(`/public/payments/${txRef}`);
+export const bookingStateApi = () => api.get<IBookingState>('/public/booking');
 
 // Appointment reminders
 export const getPatientNumberApi = (patientId: string) => api.get<IPatientNumber>(`/patients/${patientId}/number`);

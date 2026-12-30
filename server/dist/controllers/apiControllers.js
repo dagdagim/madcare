@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getPayrollSummary = exports.updatePayrollStatus = exports.disbursePayroll = exports.getPayrollRecords = exports.getAuditLogs = exports.getAdminStats = exports.createPublicAppointment = exports.createAppointment = exports.getAppointments = exports.getInvoices = exports.createInvoice = exports.addNursingNote = exports.getAdmissions = exports.restockMedicine = exports.createMedicine = exports.getMedicines = exports.getPrescriptions = exports.getRadiologyOrders = exports.getLabOrders = exports.getConsultationByVisit = exports.getVitalsByVisit = exports.recordVitals = exports.updateVisitStatus = exports.getQueue = exports.createVisit = exports.createPatient = exports.getPatientById = exports.searchPatients = exports.recordAudit = void 0;
+exports.getPayrollSummary = exports.updatePayrollStatus = exports.disbursePayroll = exports.getPayrollRecords = exports.getAuditLogs = exports.getAdminStats = exports.getAppointments = exports.getInvoices = exports.createInvoice = exports.addNursingNote = exports.getAdmissions = exports.restockMedicine = exports.createMedicine = exports.getMedicines = exports.getPrescriptions = exports.getRadiologyOrders = exports.getLabOrders = exports.getConsultationByVisit = exports.getVitalsByVisit = exports.recordVitals = exports.updateVisitStatus = exports.getQueue = exports.createVisit = exports.createPatient = exports.newAppointment = exports.newInvoice = exports.newVisit = exports.newPatient = exports.getPatientById = exports.searchPatients = exports.recordAudit = void 0;
 const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
 const repo_1 = require("../config/repo");
@@ -58,19 +58,23 @@ const getPatientById = async (req, res) => {
 };
 exports.getPatientById = getPatientById;
 const newPatient = (data) => (0, repo_1.createNumbered)(repo_1.repos.patients, 'patientId', 'MC', 246, { ...data, registrationDate: new Date() });
+exports.newPatient = newPatient;
 // The token carries the last digits of the visit number, so two people waiting never share one.
 const newVisit = (prefix, data) => (0, repo_1.createNumbered)(repo_1.repos.visits, 'visitId', 'VIS', 8915, (visitId) => ({
     ...data, queueToken: `${prefix}-${visitId.slice(-3)}`, registrationDate: new Date()
 }));
+exports.newVisit = newVisit;
 const newInvoice = (data) => (0, repo_1.createNumbered)(repo_1.repos.invoices, 'invoiceId', 'INV', 982, { ...data, createdAt: new Date() });
+exports.newInvoice = newInvoice;
 const newAppointment = (data) => (0, repo_1.createNumbered)(repo_1.repos.appointments, 'appointmentId', 'APT', 45, { status: 'Scheduled', ...data, createdAt: new Date() }, 4);
+exports.newAppointment = newAppointment;
 const createPatient = async (req, res) => {
     try {
         // Only a lab test confirms a blood group.
         const { bloodGroupConfirmedAt, bloodGroupConfirmedBy, ...details } = req.body;
         if (!patientDetails_1.SEXES.includes(details.gender))
             return res.status(400).json({ message: 'Choose the patient’s sex.' });
-        const patient = await newPatient(details);
+        const patient = await (0, exports.newPatient)(details);
         await (0, exports.recordAudit)(req, 'CREATE_PATIENT', `Registered new patient ${patient.fullName} (${patient.patientId})`, patient.patientId);
         return res.status(201).json(patient);
     }
@@ -89,7 +93,7 @@ const createVisit = async (req, res) => {
         const patient = await repo_1.repos.patients.findOne({ patientId });
         if (!patient)
             return res.status(404).json({ message: 'Patient not found' });
-        const visit = await newVisit(visitType === 'Emergency' ? 'E' : department[0].toUpperCase(), {
+        const visit = await (0, exports.newVisit)(visitType === 'Emergency' ? 'E' : department[0].toUpperCase(), {
             patientId, patientName: patient.fullName, visitType: visitType || 'Outpatient', department,
             reasonForVisit: reasonForVisit || 'General Consultation', status: 'WAITING_TRIAGE'
         });
@@ -305,7 +309,7 @@ const createInvoice = async (req, res) => {
         const actualPaidAmount = paidAmount !== undefined ? Number(paidAmount) : (isPaid ? patientAmount : 0);
         const actualStatus = paymentStatus || (actualPaidAmount >= patientAmount && patientAmount > 0 ? 'PAID' : 'UNPAID');
         const receiptId = isPaid || actualPaidAmount > 0 ? `REC-${year}-${String(Math.floor(Math.random() * 90000) + 10000)}` : undefined;
-        const invoice = await newInvoice({
+        const invoice = await (0, exports.newInvoice)({
             receiptId,
             visitId: visitId || `REG-${patientId}`,
             patientId,
@@ -351,66 +355,6 @@ const getAppointments = async (req, res) => {
     }
 };
 exports.getAppointments = getAppointments;
-const createAppointment = async (req, res) => {
-    try {
-        const appointment = await newAppointment(req.body);
-        (0, socketHandler_1.emitEvent)('appointment-booked', {
-            appointment,
-            message: `New Appointment: ${req.body.patientName} (${req.body.department || 'General'}) on ${req.body.date}`
-        });
-        (0, socketHandler_1.emitEvent)('queue-update', { type: 'appointment', data: appointment });
-        await (0, exports.recordAudit)(req, 'CREATE_APPOINTMENT', `Scheduled appointment ${appointment.appointmentId} on ${req.body.date}`, req.body.patientId);
-        return res.status(201).json(appointment);
-    }
-    catch (error) {
-        return res.status(500).json({ message: error.message });
-    }
-};
-exports.createAppointment = createAppointment;
-const createPublicAppointment = async (req, res) => {
-    try {
-        const year = new Date().getFullYear();
-        const { patientName, patientPhone, patientEmail, gender, age, department, doctorName, date, timeSlot, reason } = req.body;
-        if (!patientName || !patientPhone) {
-            return res.status(400).json({ message: 'Patient full name and phone number are required.' });
-        }
-        if (!patientDetails_1.SEXES.includes(gender))
-            return res.status(400).json({ message: 'Choose the patient’s sex.' });
-        const dept = department || 'General Medicine';
-        const doctor = doctorName || 'Attending Physician';
-        const why = reason || 'Online Consultation Booking';
-        const years = Number(age) || 30;
-        const patientId = req.body.patientId
-            || (await repo_1.repos.patients.findOne({ phone: patientPhone }))?.patientId
-            || (await newPatient({
-                fullName: patientName, phone: patientPhone, email: patientEmail || '', gender,
-                age: years, dob: `${year - years}-01-01`, emergencyContactName: 'Self', emergencyContactPhone: patientPhone,
-                bloodGroup: 'Unknown', allergies: [], chronicConditions: []
-            })).patientId;
-        const appointment = await newAppointment({
-            patientId, patientName, patientPhone, patientEmail, doctorId: req.body.doctorId || 'doc-1', doctorName: doctor,
-            department: dept, date: date || (0, hospitalTime_1.localDate)(), timeSlot: timeSlot || '09:00 AM', reason: why
-        });
-        // The visit waits for the 100 ETB registration fee before it joins the triage queue.
-        const visit = await newVisit('A', {
-            patientId, patientName, visitType: 'Appointment', department: dept, reasonForVisit: why, status: 'WAITING_REGISTRATION_PAYMENT'
-        });
-        const invoice = await newInvoice({
-            visitId: visit.visitId, patientId, patientName, department: dept, doctorName: doctor,
-            subtotal: 100, insuranceCoveragePercent: 0, totalAmount: 100, patientAmount: 100, insuranceAmount: 0, paidAmount: 0,
-            paymentStatus: 'UNPAID', paymentMethod: 'Unpaid',
-            items: [{ description: `Hospital Outpatient Registration & Card Fee (${department || 'General'})`, quantity: 1, unitPrice: 100, totalPrice: 100, category: 'Registration' }]
-        });
-        (0, socketHandler_1.emitEvent)('appointment-booked', { appointment, visit, invoice, message: `New Online Appointment: ${patientName} (${dept}) - Registration Fee Pending` });
-        (0, socketHandler_1.emitEvent)('queue-update', { type: 'appointment', data: appointment, visit, invoice });
-        return res.status(201).json({ ...appointment, visitId: visit.visitId, invoiceId: invoice.invoiceId });
-    }
-    catch (error) {
-        console.error('createPublicAppointment error:', error);
-        return res.status(500).json({ message: error.message });
-    }
-};
-exports.createPublicAppointment = createPublicAppointment;
 // ========================================================
 // 12. ADMIN & AUDIT LOG CONTROLLER
 // ========================================================

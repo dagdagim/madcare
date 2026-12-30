@@ -39,7 +39,7 @@ export const RemindersDialog: React.FC<{ onClose: () => void }> = ({ onClose }) 
   };
 
   return (
-    <Modal wide title="Appointment reminders by SMS" onClose={onClose} footer={<><button className="btn btn-quiet" onClick={onClose}>Close</button>{data?.ready && <button className="btn btn-primary" disabled={busy || !waiting} aria-busy={busy} onClick={send}><Send className="w-4 h-4" />{busy ? 'Sending…' : data.provider === 'test' ? `Test ${waiting} now` : `Send ${waiting} now`}</button>}</>}>
+    <Modal wide title="Appointment reminders by SMS" onClose={onClose} footer={<><button className="btn btn-quiet" onClick={onClose}>Close</button>{data?.ready && <button className="btn btn-primary" disabled={busy || !waiting} aria-busy={busy} onClick={send}><Send className="w-4 h-4" />{busy ? 'Sending…' : data.test ? `Test ${waiting} now` : `Send ${waiting} now`}</button>}</>}>
       {error && <p className="text-sm text-rose-800">{error} <button className="underline font-semibold" onClick={load}>Try again</button></p>}
       {!data ? !error && <Loading bare rows={3} /> : (
         <div className="space-y-5">
@@ -51,7 +51,7 @@ export const RemindersDialog: React.FC<{ onClose: () => void }> = ({ onClose }) 
                 <ul className="space-y-1">{SETTINGS.map(([k, v]) => <li key={k}><code className="font-bold">{k}</code>: {v}</li>)}</ul>
               </>}
             </div>
-          ) : <p className="text-sm">{data.provider === 'test' ? 'Test mode: messages are written to the log and nobody receives them.' : `Messages go out by themselves the day before, between ${data.sendsFrom}:00 and ${data.sendsUntil}:00.`}</p>}
+          ) : <p className="text-sm">{data.test ? 'Test mode: nobody receives these messages.' : `Messages go out by themselves the day before, between ${data.sendsFrom}:00 and ${data.sendsUntil}:00.`}</p>}
 
           <section><h3 className="font-bold">Appointments on {new Date(`${data.date}T12:00`).toLocaleDateString(undefined, { weekday: 'long', day: 'numeric', month: 'long' })}</h3>
             <ul className="divide-y divide-border-gray">

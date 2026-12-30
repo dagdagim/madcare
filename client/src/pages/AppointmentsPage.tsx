@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarPlus, MessageSquareText } from 'lucide-react';
 import { createAppointmentApi, getAppointmentsApi, getInvoicesApi, getPatientsApi } from '../services/api';
-import { Appointment, Invoice, Patient } from '../types';
+import { Appointment, IBookedWithFee, Invoice, Patient } from '../types';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
 import { Combobox } from '../components/Combobox';
 import { Loading } from '../components/Loading';
 import { Modal } from '../components/Modal';
+import { ChapaPayment } from '../components/ChapaPayment';
+import { feeOwed } from '../clinical/booking';
 import { balanceOf, PaymentDialog, Receipt } from '../components/PaymentDialog';
 import { StatusBadge } from '../components/StatusBadge';
 import { errorText, notify } from '../utils/notify';
@@ -38,6 +40,10 @@ export const AppointmentsPage: React.FC = () => {
   const [matches, setMatches] = useState<Patient[]>([]);
   const [paying, setPaying] = useState<Invoice | null>(null);
   const [receipt, setReceipt] = useState<Invoice | null>(null);
+  const takesMoney = ['receptionist', 'cashier', 'accountant', 'admin', 'super_admin'].includes(user?.role || '');
+  const [askFee, setAskFee] = useState(takesMoney);
+  const [asked, setAsked] = useState<IBookedWithFee | null>(null);
+  const [busy, setBusy] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -69,13 +75,19 @@ export const AppointmentsPage: React.FC = () => {
   const book = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!patient) return notify.error('Choose a patient first.');
+    setBusy(true);
     try {
-      await createAppointmentApi({ patientId: patient.patientId, patientName: patient.fullName, ...form, doctorName: form.doctorName || 'Any available doctor', ...(user?.role === 'doctor' ? { doctorId: user.id } : {}) });
+      const { data } = await createAppointmentApi({ askFee: takesMoney && askFee, patientId: patient.patientId, patientName: patient.fullName, ...form, doctorName: form.doctorName || 'Any available doctor', ...(user?.role === 'doctor' ? { doctorId: user.id } : {}) });
       notify.success(`Appointment booked for ${patient.fullName}.`);
-      setBooking(false); setForm(blank); setPatient(null); setPatientQuery('');
+      if (data.problem) notify.error(`${data.problem} The fee can still be paid in cash.`);
+      if (data.payment?.checkoutUrl) setAsked(data);
+      else if (data.invoice) setPaying(data.invoice);
+      setBooking(false); setAskFee(takesMoney); setForm(blank); setPatient(null); setPatientQuery('');
       await load();
     } catch (err) {
       notify.error(errorText(err, 'The appointment was not booked.'));
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -84,7 +96,7 @@ export const AppointmentsPage: React.FC = () => {
   const shown = appointments.filter(a => inRange(a) && (!q || `${a.patientName} ${a.patientId} ${a.doctorName} ${a.department}`.toLowerCase().includes(q)))
     .sort((a, b) => (a.date.localeCompare(b.date) || minutes(a.timeSlot) - minutes(b.timeSlot)) * (when === 'past' ? -1 : 1));
   const days = [...new Set(shown.map(a => a.date))];
-  const bill = (a: Appointment) => user?.role === 'doctor' ? undefined : invoices.find(i => i.patientId === a.patientId && ['UNPAID', 'PARTIAL'].includes(i.paymentStatus) && i.items.some(x => x.category === 'Registration'));
+  const bill = (a: Appointment) => user?.role === 'doctor' ? undefined : feeOwed(a, invoices);
 
   return (
     <div className="p-4 md:p-6 space-y-4">
@@ -109,7 +121,7 @@ export const AppointmentsPage: React.FC = () => {
       {!days.length && (loading ? <Loading rows={5} /> : <p className="card p-10 text-center text-sm text-muted-navy">No appointments here.</p>)}
 
       {booking && (
-        <Modal title="Book appointment" onClose={() => setBooking(false)} footer={<><button className="btn btn-quiet" onClick={() => setBooking(false)}>Cancel</button><button className="btn btn-primary" form="booking">Book appointment</button></>}>
+        <Modal title="Book appointment" onClose={() => setBooking(false)} footer={<><button className="btn btn-quiet" onClick={() => setBooking(false)}>Cancel</button><button className="btn btn-primary" form="booking" disabled={busy} aria-busy={busy}>{busy ? 'Booking…' : 'Book appointment'}</button></>}>
           <form id="booking" onSubmit={book} className="space-y-3 min-h-[22rem]">
             {patient ? <p className="flex items-center justify-between gap-3 text-sm bg-soft-gray rounded-xl p-3"><span><strong>{patient.fullName}</strong>, {patient.patientId}</span><button type="button" className="btn btn-sm btn-quiet" onClick={() => setPatient(null)}>Change</button></p>
               : <div><p className="label">Patient</p><Combobox label="Find patient" placeholder="Name, phone or card number" value={patientQuery} onChange={setPatientQuery} options={matches.map(p => ({ key: p.patientId, label: p.fullName, detail: p.patientId }))} onSelect={id => setPatient(matches.find(p => p.patientId === id) || null)} /></div>}
@@ -121,10 +133,13 @@ export const AppointmentsPage: React.FC = () => {
               <label><span className="label">Time</span><select required className="field" value={form.timeSlot} onChange={e => setForm({ ...form, timeSlot: e.target.value })}><option value="">Choose…</option>{TIMES.map(t => <option key={t} value={t} disabled={taken.includes(t)}>{t}{taken.includes(t) ? ', taken' : ''}</option>)}</select></label>
             </div>
             <label className="block"><span className="label">Reason</span><input required className="field" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} /></label>
+            {takesMoney && <label className="flex gap-3 text-sm"><input type="checkbox" className="w-5 h-5 mt-0.5 accent-brand-600 shrink-0" checked={askFee} onChange={e => setAskFee(e.target.checked)} /><span><strong className="block">Ask for the 100 ETB registration fee</strong><span className="hint">The patient scans a Chapa code, or pays in cash. Untick it for a follow-up without a fee.</span></span></label>}
           </form>
         </Modal>
       )}
       {reminders && <RemindersDialog onClose={() => setReminders(false)} />}
+      {asked?.payment && asked.invoice && <ChapaPayment first={{ payment: asked.payment, invoice: asked.invoice, lastTryFailed: false }} test={!!asked.test} onClose={() => { setAsked(null); load(); }}
+        onBack={() => { setPaying(asked.invoice!); setAsked(null); }} onPaid={i => { setAsked(null); setReceipt(i); load(); }} />}
       {paying && <PaymentDialog invoice={paying} onClose={() => setPaying(null)} onPaid={i => { setPaying(null); setReceipt(i); load(); }} />}
       {receipt && <Receipt invoice={receipt} onClose={() => setReceipt(null)} />}
     </div>

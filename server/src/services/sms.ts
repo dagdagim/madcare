@@ -3,7 +3,9 @@ import { repos } from '../config/repo';
 /**
  * Sends text messages through whichever gateway the hospital chooses. Nothing is sent until these are set:
  *
- *   SMS_PROVIDER  off (default), test (writes to the log, sends nothing) or http
+ *   SMS_PROVIDER  off (default), smshub (https://smshub.et), smshub-test (SMSHub checks the key and the message, sends nothing),
+ *                 test (writes to the log, sends nothing) or http (any other gateway)
+ *   SMS_API_KEY   the secret key of SMSHub. The rest is only for http:
  *   SMS_URL       the gateway address
  *   SMS_METHOD    POST (default) or GET
  *   SMS_HEADERS   JSON, for example {"Authorization":"Bearer YOUR_KEY"}
@@ -33,8 +35,29 @@ const viaHttp: Send = async (to, text) => {
   if (expected && !(await response.text()).replace(/\s/g, '').includes(expected)) throw new Error('The SMS gateway did not accept the message.');
 };
 
-const PROVIDERS: Record<string, { needs: string[]; send: Send }> = {
-  test: { needs: [], send: async () => undefined },
+/** SMSHub's own words can name the account, so only these known answers are shown. */
+const SMSHUB_SAYS: Record<string, string> = {
+  invalid_api_key: 'SMSHub refused the key of this hospital.', missing_authorization: 'SMSHub refused the key of this hospital.', ip_not_allowed: 'SMSHub does not accept messages from this server.',
+  insufficient_credits: 'The SMSHub credit is used up.', daily_limit: 'The SMSHub limit for today is reached.', rate_limited: 'Too many messages at once. Try again in a minute.',
+  account_not_verified: 'The SMSHub account is not verified yet.', kyc_not_approved: 'The SMSHub account is not approved yet.', account_suspended: 'The SMSHub account is suspended.',
+  invalid_msisdn: 'SMSHub does not accept this phone number.', fake_number: 'SMSHub says this is not a real phone number.', message_rejected: 'SMSHub refused the text of the message.',
+  carrier_rejected: 'The phone company refused the message.', network_unavailable: 'The phone network cannot be reached now.', provider_error: 'The phone company did not take the message. Try again.'
+};
+export const viaSmsHub = (path: 'sms' | 'test'): Send => async (to, text) => {
+  const response = await fetch(`${process.env.SMSHUB_URL || 'https://api.smshub.et'}/api/${path}`, {
+    method: 'POST', headers: { Authorization: `Bearer ${process.env.SMS_API_KEY!.trim()}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ msisdn: to, text }), signal: AbortSignal.timeout(15000)
+  });
+  const reply: any = await response.json().catch(() => null);
+  if (response.ok && reply?.status === 'success') return;
+  const type = typeof reply?.error_type === 'string' && /^[a-z_]{1,40}$/.test(reply.error_type) ? reply.error_type : '';
+  throw new Error(SMSHUB_SAYS[type] || `SMSHub did not take the message (${type || response.status}).`);
+};
+
+const PROVIDERS: Record<string, { needs: string[]; test?: boolean; send: Send }> = {
+  test: { needs: [], test: true, send: async () => undefined },
+  smshub: { needs: ['SMS_API_KEY'], send: viaSmsHub('sms') },
+  'smshub-test': { needs: ['SMS_API_KEY'], test: true, send: viaSmsHub('test') },
   http: { needs: ['SMS_URL'], send: viaHttp }
 };
 
@@ -42,7 +65,7 @@ export const smsStatus = () => {
   const provider = (process.env.SMS_PROVIDER || 'off').toLowerCase();
   const chosen = PROVIDERS[provider];
   const missing = provider === 'off' ? ['SMS_PROVIDER'] : chosen ? chosen.needs.filter(k => !process.env[k]) : [];
-  return { provider, known: provider === 'off' || !!chosen, missing, ready: !!chosen && !missing.length };
+  return { provider, known: provider === 'off' || !!chosen, missing, test: !!chosen?.test, ready: !!chosen && !missing.length };
 };
 
 /** +251 numbers. Accepts 09…, 07…, 9…, 251… and +251…. Returns null when it cannot be a mobile number. */
@@ -60,7 +83,7 @@ export const sendSms = async (message: { to: string; text: string; purpose: stri
   try {
     if (!to) throw new Error('This is not an Ethiopian mobile number.');
     await PROVIDERS[status.provider].send(to, message.text);
-    return await repos.smsMessages.create({ ...log, status: status.provider === 'test' ? 'TEST' : 'SENT' });
+    return await repos.smsMessages.create({ ...log, status: status.test ? 'TEST' : 'SENT' });
   } catch (err: any) {
     return await repos.smsMessages.create({ ...log, status: 'FAILED', error: err.name === 'TimeoutError' ? 'The SMS gateway did not answer.' : err.message });
   }

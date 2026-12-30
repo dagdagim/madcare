@@ -52,15 +52,15 @@ export const getPatientById = async (req: AuthRequest, res: Response) => {
   }
 };
 
-const newPatient = (data: any) => createNumbered(repos.patients, 'patientId', 'MC', 246, { ...data, registrationDate: new Date() });
+export const newPatient = (data: any) => createNumbered(repos.patients, 'patientId', 'MC', 246, { ...data, registrationDate: new Date() });
 
 // The token carries the last digits of the visit number, so two people waiting never share one.
-const newVisit = (prefix: string, data: any) => createNumbered(repos.visits, 'visitId', 'VIS', 8915, (visitId: string) => ({
+export const newVisit = (prefix: string, data: any) => createNumbered(repos.visits, 'visitId', 'VIS', 8915, (visitId: string) => ({
   ...data, queueToken: `${prefix}-${visitId.slice(-3)}`, registrationDate: new Date()
 }));
 
-const newInvoice = (data: any) => createNumbered(repos.invoices, 'invoiceId', 'INV', 982, { ...data, createdAt: new Date() });
-const newAppointment = (data: any) => createNumbered(repos.appointments, 'appointmentId', 'APT', 45, { status: 'Scheduled', ...data, createdAt: new Date() }, 4);
+export const newInvoice = (data: any) => createNumbered(repos.invoices, 'invoiceId', 'INV', 982, { ...data, createdAt: new Date() });
+export const newAppointment = (data: any) => createNumbered(repos.appointments, 'appointmentId', 'APT', 45, { status: 'Scheduled', ...data, createdAt: new Date() }, 4);
 
 export const createPatient = async (req: AuthRequest, res: Response) => {
   try {
@@ -326,81 +326,6 @@ export const getAppointments = async (req: AuthRequest, res: Response) => {
     const list = await repos.appointments.find();
     return res.json(list.sort((a, b) => `${a.date}`.localeCompare(`${b.date}`)));
   } catch (error: any) {
-    return res.status(500).json({ message: error.message });
-  }
-};
-
-export const createAppointment = async (req: AuthRequest, res: Response) => {
-  try {
-    const appointment = await newAppointment(req.body);
-    emitEvent('appointment-booked', {
-      appointment,
-      message: `New Appointment: ${req.body.patientName} (${req.body.department || 'General'}) on ${req.body.date}`
-    });
-    emitEvent('queue-update', { type: 'appointment', data: appointment });
-
-    await recordAudit(req, 'CREATE_APPOINTMENT', `Scheduled appointment ${appointment.appointmentId} on ${req.body.date}`, req.body.patientId);
-    return res.status(201).json(appointment);
-  } catch (error: any) {
-    return res.status(500).json({ message: error.message });
-  }
-};
-
-export const createPublicAppointment = async (req: any, res: Response) => {
-  try {
-    const year = new Date().getFullYear();
-    const {
-      patientName,
-      patientPhone,
-      patientEmail,
-      gender,
-      age,
-      department,
-      doctorName,
-      date,
-      timeSlot,
-      reason
-    } = req.body;
-
-    if (!patientName || !patientPhone) {
-      return res.status(400).json({ message: 'Patient full name and phone number are required.' });
-    }
-    if (!SEXES.includes(gender)) return res.status(400).json({ message: 'Choose the patient’s sex.' });
-
-    const dept = department || 'General Medicine';
-    const doctor = doctorName || 'Attending Physician';
-    const why = reason || 'Online Consultation Booking';
-    const years = Number(age) || 30;
-
-    const patientId = req.body.patientId
-      || (await repos.patients.findOne({ phone: patientPhone }))?.patientId
-      || (await newPatient({
-        fullName: patientName, phone: patientPhone, email: patientEmail || '', gender,
-        age: years, dob: `${year - years}-01-01`, emergencyContactName: 'Self', emergencyContactPhone: patientPhone,
-        bloodGroup: 'Unknown', allergies: [], chronicConditions: []
-      })).patientId;
-
-    const appointment = await newAppointment({
-      patientId, patientName, patientPhone, patientEmail, doctorId: req.body.doctorId || 'doc-1', doctorName: doctor,
-      department: dept, date: date || localDate(), timeSlot: timeSlot || '09:00 AM', reason: why
-    });
-
-    // The visit waits for the 100 ETB registration fee before it joins the triage queue.
-    const visit = await newVisit('A', {
-      patientId, patientName, visitType: 'Appointment', department: dept, reasonForVisit: why, status: 'WAITING_REGISTRATION_PAYMENT'
-    });
-    const invoice = await newInvoice({
-      visitId: visit.visitId, patientId, patientName, department: dept, doctorName: doctor,
-      subtotal: 100, insuranceCoveragePercent: 0, totalAmount: 100, patientAmount: 100, insuranceAmount: 0, paidAmount: 0,
-      paymentStatus: 'UNPAID', paymentMethod: 'Unpaid',
-      items: [{ description: `Hospital Outpatient Registration & Card Fee (${department || 'General'})`, quantity: 1, unitPrice: 100, totalPrice: 100, category: 'Registration' }]
-    });
-
-    emitEvent('appointment-booked', { appointment, visit, invoice, message: `New Online Appointment: ${patientName} (${dept}) - Registration Fee Pending` });
-    emitEvent('queue-update', { type: 'appointment', data: appointment, visit, invoice });
-    return res.status(201).json({ ...appointment, visitId: visit.visitId, invoiceId: invoice.invoiceId });
-  } catch (error: any) {
-    console.error('createPublicAppointment error:', error);
     return res.status(500).json({ message: error.message });
   }
 };

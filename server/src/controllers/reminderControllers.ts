@@ -56,7 +56,7 @@ export const startReminders = () => setInterval(async () => {
 export const getReminders = handler(async (_req, res) => {
   const list = await tomorrows();
   const patients = await repos.patients.find({ patientId: oneOf(list.map(a => a.patientId)) });
-  const messages = await repos.smsMessages.find();
+  const messages = await repos.smsMessages.find({ purpose: 'APPOINTMENT_REMINDER' });
   return res.json({
     ...smsStatus(), date: addDays(localDate(), 1), sendsFrom: SEND_FROM_HOUR, sendsUntil: SEND_UNTIL_HOUR,
     appointments: list.map(a => {
