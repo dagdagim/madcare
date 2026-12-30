@@ -189,3 +189,30 @@ test('the doctor sees the pharmacy list, and only what is missing is bought outs
   assert.equal(rx.totalPrice, 37.5);
   assert.equal((await call('patient', 'GET', '/pharmacy/medicines')).status >= 400, true);
 });
+
+test('a stock count is corrected with its shelf and expiry, and the audit log keeps both numbers', async () => {
+  const m = await add();
+  const fix = (extra = {}, role = 'pharmacy') => call(role, 'PATCH', `/pharmacy/medicines/${m._id}`, { countedFrom: 100, stockQuantity: 37, location: 'C4', batches: [{ batchNo: 'B7', expiryDate: '2029-06-30', quantity: 100 }], ...extra });
+  for (const role of ['doctor', 'nurse', 'receptionist', 'cashier']) assert.equal((await fix({}, role)).status, 403, role);
+  for (const bad of [{ stockQuantity: -1 }, { stockQuantity: 2.5 }, { stockQuantity: '' }, { stockQuantity: null }, { location: ' ' }, { batches: [] }, { batches: null }, { batches: [{ batchNo: '', expiryDate: '2029-06-30' }] },
+    { batches: [{ batchNo: 'B7', expiryDate: '' }] }, { batches: [{ batchNo: 'B7', expiryDate: '2029-02-31' }] }]) assert.equal((await fix(bad)).status, 400, JSON.stringify(bad));
+  const saved = ok(await fix());
+  assert.deepEqual([saved.stockQuantity, saved.location, saved.sellingPrice, saved.batches], [37, 'C4', 2.5, [{ batchNo: 'B7', expiryDate: '2029-06-30', quantity: 37 }]]);
+  const log = ok(await call('admin', 'GET', '/admin/audit-logs')).find(l => l.action === 'CORRECT_STOCK' && l.details.startsWith(m.name));
+  assert.equal(log.details, `${m.name}: quantity 100 → 37; shelf A1 → C4; batches B1 until 2030-01-01 → B7 until 2029-06-30`);
+});
+
+test('a count is refused when the stock moved while it was made', async () => {
+  const m = await add();
+  const fix = (countedFrom, stockQuantity) => call('pharmacy', 'PATCH', `/pharmacy/medicines/${m._id}`, { countedFrom, stockQuantity, location: 'A1', batches: m.batches });
+  const rx = await prescribe(await newVisit(), item(m.name));
+  const [bill] = await bills(rx);
+  ok(await call('cashier', 'POST', `/billing/invoices/${bill.invoiceId}/pay`, { paymentMethod: 'Cash', paidAmount: bill.patientAmount }));
+  ok(await give(rx));
+  const late = await fix(100, 90);
+  assert.equal(late.status, 409);
+  assert.match(late.data.message, /85/);
+  assert.equal(ok(await fix(85, 0)).stockQuantity, 0);
+  const now = await Promise.all([fix(0, 5), fix(0, 6)]);
+  assert.deepEqual(now.map(r => r.status).sort(), [200, 409], 'only one of two counts at the same time is saved');
+});

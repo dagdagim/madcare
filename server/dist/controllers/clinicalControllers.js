@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.payRadiologyOrder = exports.payLabOrder = exports.processPayment = exports.releasePaidServices = exports.dispensePrescription = exports.cancelPrescription = exports.createPrescription = exports.giveFromStock = exports.setMedicinePrice = exports.previewPrescription = exports.activeMedicines = exports.submitRadiologyReport = exports.acknowledgeCritical = exports.getCriticalResults = exports.getLabReference = exports.submitLabResults = exports.createRadiologyOrder = exports.createLabOrder = exports.getMyChart = exports.getPatientChart = exports.completeTreatment = exports.getPendingTreatments = exports.completeVisit = exports.saveVisitNote = exports.findBy = exports.text = exports.handler = exports.HttpError = void 0;
+exports.payRadiologyOrder = exports.payLabOrder = exports.processPayment = exports.releasePaidServices = exports.dispensePrescription = exports.cancelPrescription = exports.createPrescription = exports.giveFromStock = exports.correctStock = exports.setMedicinePrice = exports.previewPrescription = exports.activeMedicines = exports.submitRadiologyReport = exports.acknowledgeCritical = exports.getCriticalResults = exports.getLabReference = exports.submitLabResults = exports.createRadiologyOrder = exports.createLabOrder = exports.getMyChart = exports.getPatientChart = exports.completeTreatment = exports.getPendingTreatments = exports.completeVisit = exports.saveVisitNote = exports.findBy = exports.text = exports.handler = exports.HttpError = void 0;
 const hospitalTime_1 = require("../config/hospitalTime");
 const repo_1 = require("../config/repo");
 const prescriptionSafety_1 = require("../services/prescriptionSafety");
@@ -459,6 +459,42 @@ exports.setMedicinePrice = (0, exports.handler)(async (req, res) => {
         if (rx.items.some(waits))
             await billAgain(rx, rx.items.map((i) => (waits(i) ? { ...i, unitPrice: sellingPrice } : i)));
     }
+    return res.json(updated);
+});
+/**
+ * Corrects a medicine after a count: how many are left, the shelf, and the batches with their expiry dates.
+ * `countedFrom` is the quantity the pharmacist was looking at. If it has moved since, nothing is saved.
+ */
+exports.correctStock = (0, exports.handler)(async (req, res) => {
+    const medicine = await (0, exports.findBy)(repo_1.repos.medicines, 'name', req.params.id, 'Medicine');
+    const { stockQuantity, countedFrom } = req.body, location = (0, exports.text)(req.body.location);
+    if (!Number.isInteger(stockQuantity) || stockQuantity < 0)
+        throw new httpError_1.HttpError(400, 'Enter how many are left, as a whole number.');
+    if (!location)
+        throw new httpError_1.HttpError(400, 'Enter the shelf.');
+    if (!Array.isArray(req.body.batches) || (!req.body.batches.length && stockQuantity > 0))
+        throw new httpError_1.HttpError(400, 'Keep at least one batch while there is stock.');
+    const batches = req.body.batches.map((b) => ({ batchNo: (0, exports.text)(b?.batchNo), expiryDate: (0, exports.text)(b?.expiryDate).slice(0, 10), quantity: Math.max(0, Number(b?.quantity) || 0) }));
+    for (const b of batches) {
+        if (!b.batchNo)
+            throw new httpError_1.HttpError(400, 'Enter the batch number.');
+        const date = new Date(`${b.expiryDate}T00:00:00Z`);
+        if (!/^20\d\d-\d\d-\d\d$/.test(b.expiryDate) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== b.expiryDate)
+            throw new httpError_1.HttpError(400, 'Enter the expiry date.');
+    }
+    if (batches.length === 1)
+        batches[0].quantity = stockQuantity;
+    const updated = await repo_1.repos.medicines.updateOne({ _id: medicine._id, stockQuantity: Number(countedFrom) }, { stockQuantity, location, batches });
+    if (!updated)
+        throw new httpError_1.HttpError(409, `The stock of ${medicine.name} has just changed to ${(await repo_1.repos.medicines.findOne({ _id: medicine._id }))?.stockQuantity}. Open it again and check your count.`);
+    const said = (list) => (list || []).map(b => `${b.batchNo} until ${String(b.expiryDate).slice(0, 10)}`).join(', ') || 'none';
+    const changes = [
+        medicine.stockQuantity !== stockQuantity && `quantity ${medicine.stockQuantity} → ${stockQuantity}`,
+        medicine.location !== location && `shelf ${medicine.location} → ${location}`,
+        said(medicine.batches) !== said(batches) && `batches ${said(medicine.batches)} → ${said(batches)}`
+    ].filter(Boolean);
+    if (changes.length)
+        await (0, apiControllers_1.recordAudit)(req, 'CORRECT_STOCK', `${medicine.name}: ${changes.join('; ')}`);
     return res.json(updated);
 });
 /** Medicines that were to be bought outside, but are in our stock now, are given and billed here. */

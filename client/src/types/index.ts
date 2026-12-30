@@ -463,7 +463,7 @@ export interface IDueDose extends IDose {
 }
 export interface IWardMedicineDraft {
   medicineName: string; dose: string; doseAmount: number; doseUnit: string; route: string; frequency: string; frequencyCode: string; prn: boolean;
-  instructions: string; durationDays: number; times?: string[]; overrideReason?: string;
+  instructions: string; durationDays?: number; times?: string[]; overrideReason?: string;
 }
 export interface IWardMedicine extends IWardMedicineDraft {
   orderNo: string; admissionId: string; times: string[]; startAt: string; endAt?: string; status: 'ACTIVE' | 'STOPPED'; orderedBy: string;

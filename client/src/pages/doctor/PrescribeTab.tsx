@@ -9,7 +9,7 @@ import { etb } from '../../components/MedicinePrice';
 import { StockList } from '../../components/StockList';
 import { StatusBadge } from '../../components/StatusBadge';
 import { defaultsFor, DRUGS, RX_SETS } from '../../clinical/catalog';
-import { ADVICE, directions, directionsAm, doseText, DOSE_UNITS, FREQUENCIES, quantityFor, ROUTES } from '../../clinical/directions';
+import { ADVICE, directions, directionsAm, doseText, DOSE_UNITS, FREQUENCIES, missingFrom, quantityFor, ROUTES } from '../../clinical/directions';
 import { errorText, notify } from '../../utils/notify';
 import { dateAndTime } from '../../clinical/hospitalDay';
 
@@ -90,6 +90,7 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
     setItems(list => list.map((item, i) => {
       if (i !== index) return item;
       const next = { ...item, ...changes };
+      if (changes.frequencyCode === 'STAT' && !next.durationDays) next.durationDays = 1;
       return 'quantity' in changes ? next : { ...next, quantity: ['doseAmount', 'doseUnit', 'frequencyCode', 'durationDays'].some(k => k in changes) ? quantityFor(next) : next.quantity };
     }));
   const toggleAdvice = (index: number, text: string) => {
@@ -100,7 +101,7 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
   const checked = !!preview && preview.key === key;
   const alerts = preview?.alerts || [];
   const high = alerts.filter(a => a.severity === 'high');
-  const incomplete = items.some(i => !i.doseAmount || !i.durationDays || !i.quantity || !i.route || !i.frequencyCode);
+  const unfinished = items.filter(i => missingFrom(i).length || !i.quantity).map(i => i.medicineName);
   const total = (preview?.items || []).filter(i => i.fulfilment === 'HOSPITAL').reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
 
   const send = async () => {
@@ -152,13 +153,15 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
           <ul className="space-y-3">
             {items.map((item, i) => {
               const info = preview?.items[i]?.medicineName === item.medicineName ? preview.items[i] : undefined;
+              const missing = missingFrom(item), gap = (field: string) => (missing.includes(field) ? '!border-amber-500 !bg-amber-50' : '');
               const flagged = high.some(a => a.medicines.some(m => m === item.medicineName));
               return (
                 <li key={i} className={`rounded-xl border ${flagged ? 'border-rose-400' : 'border-border-gray'}`}>
                   <div className="flex items-start justify-between gap-3 px-3.5 pt-3">
                     <div>
                       <p className="font-bold">{item.medicineName}</p>
-                      {info && <p className={`text-xs ${info.fulfilment === 'HOSPITAL' ? 'text-green-800' : 'text-amber-900'}`}>
+                      {info && !item.quantity && <p className="text-xs text-muted-navy">{info.inStock ? `${info.inStock} in stock${info.unitPrice ? `, ${etb(info.unitPrice)} each` : ''}` : 'Not in stock. The patient buys it outside.'}</p>}
+                      {info && !!item.quantity && <p className={`text-xs ${info.fulfilment === 'HOSPITAL' ? 'text-green-800' : 'text-amber-900'}`}>
                         {info.fulfilment === 'HOSPITAL' ? (info.unitPrice ? `In stock, ${info.quantity} × ${etb(info.unitPrice)} = ${etb(info.quantity * info.unitPrice)}` : 'In stock, but it has no price yet. The pharmacy sets it before the patient pays.') : info.inStock ? `Only ${info.inStock} in stock. The patient buys it outside.` : 'Not in stock. The patient buys it outside.'}
                       </p>}
                     </div>
@@ -167,12 +170,12 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
                   <div className="grid grid-cols-2 md:grid-cols-[1.6fr_1fr_1.3fr_.6fr_.7fr] gap-3 px-3.5 py-3">
                     <div className="col-span-2 md:col-span-1"><label className="label" htmlFor={`dose-${i}`}>Dose</label>
                       <div className="flex gap-1.5">
-                        <input id={`dose-${i}`} type="number" min="0" step="any" className="field !w-14 !px-2" value={item.doseAmount || ''} onChange={e => change(i, { doseAmount: Number(e.target.value) })} />
-                        <select aria-label="Dose unit" className="field !px-2 min-w-0" value={item.doseUnit} onChange={e => change(i, { doseUnit: e.target.value })}>{DOSE_UNITS.map(u => <option key={u}>{u}</option>)}</select>
+                        <input id={`dose-${i}`} type="number" min="0" step="any" className={`field !w-14 !px-2 ${gap('dose')}`} value={item.doseAmount || ''} onChange={e => change(i, { doseAmount: Number(e.target.value) })} />
+                        <select aria-label="Dose unit" className={`field !px-2 min-w-0 ${item.doseUnit ? '' : gap('dose')}`} value={item.doseUnit} onChange={e => change(i, { doseUnit: e.target.value })}>{!item.doseUnit && <option value="">Unit…</option>}{DOSE_UNITS.map(u => <option key={u}>{u}</option>)}</select>
                       </div></div>
-                    <label><span className="label">Route</span><select className="field !px-2" value={item.route} onChange={e => change(i, { route: e.target.value })}>{!item.route && <option value="">Choose…</option>}{ROUTES.map(r => <option key={r.name}>{r.name}</option>)}</select></label>
-                    <label><span className="label">How often</span><select className="field !px-2" value={item.frequencyCode} onChange={e => change(i, { frequencyCode: e.target.value })}>{FREQUENCIES.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}</select></label>
-                    <label><span className="label">Days</span><input type="number" min="1" className="field !px-2" value={item.durationDays || ''} onChange={e => change(i, { durationDays: Number(e.target.value) })} /></label>
+                    <label><span className="label">Route</span><select className={`field !px-2 ${gap('route')}`} value={item.route} onChange={e => change(i, { route: e.target.value })}>{!item.route && <option value="">Choose…</option>}{ROUTES.map(r => <option key={r.name}>{r.name}</option>)}</select></label>
+                    <label><span className="label">How often</span><select className={`field !px-2 ${gap('how often')}`} value={item.frequencyCode} onChange={e => change(i, { frequencyCode: e.target.value })}>{!item.frequencyCode && <option value="">Choose…</option>}{FREQUENCIES.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}</select></label>
+                    <label><span className="label">Days</span><input type="number" min="1" className={`field !px-2 ${gap('days')}`} value={item.durationDays || ''} onChange={e => change(i, { durationDays: Number(e.target.value) })} /></label>
                     <label><span className="label">Quantity</span><input type="number" min="1" className="field !px-2" value={item.quantity || ''} onChange={e => change(i, { quantity: Number(e.target.value) })} /></label>
                   </div>
                   <div className="px-3.5 pb-3 space-y-2.5">
@@ -185,8 +188,9 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
                     </div>
                     <input className="field" aria-label={`Extra instructions for ${item.medicineName}`} placeholder="Other instructions" value={item.instructions} onChange={e => change(i, { instructions: e.target.value })} />
                     <div className="text-sm bg-soft-gray rounded-xl px-3 py-2">
-                      <p>{directions(item)} {item.instructions}</p>
-                      <p lang="am" className="text-muted-navy">{directionsAm(item)}</p>
+                      {missing.length ? <p className="font-semibold text-amber-900">Fill in: {missing.join(', ')}.</p> : <>
+                        <p>{directions(item)} {item.instructions}</p>
+                        <p lang="am" className="text-muted-navy">{directionsAm(item)}</p></>}
                     </div>
                   </div>
                 </li>
@@ -216,10 +220,10 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
             <label className="block"><span className="label">Note to the pharmacist</span><input className="field" value={pharmacyNote} onChange={e => setPharmacyNote(e.target.value)} /></label>
             {!hasDiagnosis && <p className="text-sm text-amber-900">No diagnosis is recorded yet. The pharmacist uses it to check the prescription.</p>}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-gray pt-4">
-              <p className="text-sm">{checked ? <><strong>{etb(total)}</strong> to pay at reception</> : <span className="text-muted-navy">Checking safety and stock…</span>}</p>
+              <p className="text-sm">{unfinished.length ? <span className="text-amber-900">Not complete yet: <strong>{unfinished.join(', ')}</strong></span> : checked ? <><strong>{etb(total)}</strong> to pay at reception</> : <span className="text-muted-navy">Checking safety and stock…</span>}</p>
               <div className="flex gap-2">
                 <button className="btn btn-quiet" onClick={() => setItems([])}>Clear</button>
-                <button className="btn btn-primary" disabled={sending || !checked || incomplete || (high.length > 0 && reason.trim().length < 5)} aria-busy={sending} onClick={send}><Send className="w-4 h-4" />Send to pharmacy</button>
+                <button className="btn btn-primary" disabled={sending || !checked || unfinished.length > 0 || (high.length > 0 && reason.trim().length < 5)} aria-busy={sending} onClick={send}><Send className="w-4 h-4" />Send to pharmacy</button>
               </div>
             </div>
             <p className="hint">Checks cover common allergies, interactions and doses only. They do not replace your judgement or the pharmacist’s.</p>

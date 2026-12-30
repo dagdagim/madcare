@@ -462,6 +462,37 @@ export const setMedicinePrice = handler(async (req, res) => {
   return res.json(updated);
 });
 
+/**
+ * Corrects a medicine after a count: how many are left, the shelf, and the batches with their expiry dates.
+ * `countedFrom` is the quantity the pharmacist was looking at. If it has moved since, nothing is saved.
+ */
+export const correctStock = handler(async (req, res) => {
+  const medicine = await findBy(repos.medicines, 'name', req.params.id, 'Medicine');
+  const { stockQuantity, countedFrom } = req.body, location = text(req.body.location);
+  if (!Number.isInteger(stockQuantity) || stockQuantity < 0) throw new HttpError(400, 'Enter how many are left, as a whole number.');
+  if (!location) throw new HttpError(400, 'Enter the shelf.');
+  if (!Array.isArray(req.body.batches) || (!req.body.batches.length && stockQuantity > 0)) throw new HttpError(400, 'Keep at least one batch while there is stock.');
+  const batches = req.body.batches.map((b: any) => ({ batchNo: text(b?.batchNo), expiryDate: text(b?.expiryDate).slice(0, 10), quantity: Math.max(0, Number(b?.quantity) || 0) }));
+  for (const b of batches) {
+    if (!b.batchNo) throw new HttpError(400, 'Enter the batch number.');
+    const date = new Date(`${b.expiryDate}T00:00:00Z`);
+    if (!/^20\d\d-\d\d-\d\d$/.test(b.expiryDate) || Number.isNaN(date.getTime()) || date.toISOString().slice(0, 10) !== b.expiryDate) throw new HttpError(400, 'Enter the expiry date.');
+  }
+  if (batches.length === 1) batches[0].quantity = stockQuantity;
+
+  const updated = await repos.medicines.updateOne({ _id: medicine._id, stockQuantity: Number(countedFrom) }, { stockQuantity, location, batches });
+  if (!updated) throw new HttpError(409, `The stock of ${medicine.name} has just changed to ${(await repos.medicines.findOne({ _id: medicine._id }))?.stockQuantity}. Open it again and check your count.`);
+
+  const said = (list: any[]) => (list || []).map(b => `${b.batchNo} until ${String(b.expiryDate).slice(0, 10)}`).join(', ') || 'none';
+  const changes = [
+    medicine.stockQuantity !== stockQuantity && `quantity ${medicine.stockQuantity} → ${stockQuantity}`,
+    medicine.location !== location && `shelf ${medicine.location} → ${location}`,
+    said(medicine.batches) !== said(batches) && `batches ${said(medicine.batches)} → ${said(batches)}`
+  ].filter(Boolean);
+  if (changes.length) await recordAudit(req, 'CORRECT_STOCK', `${medicine.name}: ${changes.join('; ')}`);
+  return res.json(updated);
+});
+
 /** Medicines that were to be bought outside, but are in our stock now, are given and billed here. */
 export const giveFromStock = handler(async (req, res) => {
   const rx = await findBy(repos.prescriptions, 'prescriptionId', req.params.id, 'Prescription');

@@ -51,6 +51,7 @@ import {
   cancelPrescription,
   dispensePrescription,
   giveFromStock,
+  correctStock,
   setMedicinePrice,
   processPayment
 } from '../controllers/clinicalControllers';
@@ -127,6 +128,7 @@ router.get('/pharmacy/prescriptions', verifyToken, staffOnly, getPrescriptions);
 router.patch('/pharmacy/prescriptions/:id/dispense', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), dispensePrescription);
 router.get('/pharmacy/medicines', verifyToken, staffOnly, getMedicines);
 router.post('/pharmacy/medicines', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), createMedicine);
+router.patch('/pharmacy/medicines/:id', verifyToken, requireRole(['pharmacist']), correctStock);
 router.patch('/pharmacy/medicines/:id/price', verifyToken, requireRole(['pharmacist']), setMedicinePrice);
 router.post('/pharmacy/prescriptions/:id/from-stock', verifyToken, requireRole(['pharmacist']), giveFromStock);
 router.patch('/pharmacy/medicines/:id/restock', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), restockMedicine);

@@ -8,6 +8,7 @@ import { CallButton } from '../components/CallButton';
 import { OrderQueue, QueueRow, UnpaidNotice } from '../components/OrderQueue';
 import { ExternalPrescriptionModal } from '../components/ExternalPrescriptionModal';
 import { Modal } from '../components/Modal';
+import { StockEdit } from '../components/StockEdit';
 import { isLow, StockLevel } from '../components/StockList';
 import { etb, PriceDialog } from '../components/MedicinePrice';
 import { ListDetail } from '../components/ListDetail';
@@ -45,6 +46,7 @@ export const PharmacyPage: React.FC = () => {
   const [query, setQuery] = useState('');
   const [stockFilter, setStockFilter] = useState<'all' | 'low' | 'expiring' | 'price'>('all');
   const [pricing, setPricing] = useState<Medicine | null>(null);
+  const [editing, setEditing] = useState<Medicine | null>(null);
   const [adding, setAdding] = useState(false);
   const [form, setForm] = useState(NEW_MEDICINE);
   const [restocking, setRestocking] = useState<Medicine | null>(null);
@@ -183,9 +185,9 @@ export const PharmacyPage: React.FC = () => {
             <thead className="text-xs text-muted-navy bg-soft-gray"><tr>{['Medicine', 'Group', 'In stock', 'Reorder at', 'Price, ETB', 'Shelf', 'First expiry', ''].map((h, i) => <th key={i} className={`px-4 py-2.5 font-semibold ${[2, 3, 4].includes(i) ? 'text-right' : ''}`}>{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-border-gray">{stock.map(m => { const exp = soonest(m); return <tr key={m._id}>
               <td className="px-4 py-2.5 font-bold">{m.name}<span className="block hint font-normal">{[m.dosageForm, m.strength].filter(Boolean).join(', ')}</span></td><td className="px-4 py-2.5">{m.category}</td>
-              <td className="px-4 py-2.5 text-right"><StockLevel medicine={m} /></td><td className="px-4 py-2.5 text-right">{m.minStockLevel}</td><td className="px-4 py-2.5 text-right">{canWork ? <button className={`font-bold underline decoration-dotted underline-offset-4 ${m.sellingPrice > 0 ? 'text-brand-800' : 'text-rose-800'}`} aria-label={`Change the price of ${m.name}, now ${m.sellingPrice > 0 ? etb(m.sellingPrice) : 'not set'}`} onClick={() => setPricing(m)}>{m.sellingPrice > 0 ? m.sellingPrice : 'Set price'}</button> : m.sellingPrice || 'No price'}</td><td className="px-4 py-2.5">{m.location}</td>
+              <td className="px-4 py-2.5 text-right"><StockLevel medicine={m} /></td><td className="px-4 py-2.5 text-right">{m.minStockLevel}</td><td className="px-4 py-2.5 text-right">{canWork ? <button className={`font-bold underline decoration-dotted underline-offset-4 ${m.sellingPrice > 0 ? 'text-brand-800' : 'text-rose-800'}`} aria-label={`Change the price of ${m.name}, now ${m.sellingPrice > 0 ? etb(m.sellingPrice) : 'not set'}`} onClick={() => setPricing(m)}>{m.sellingPrice > 0 ? m.sellingPrice : 'Set price'}</button> : m.sellingPrice || 'No price'}</td><td className="px-4 py-2.5 whitespace-nowrap">{m.location}</td>
               <td className={`px-4 py-2.5 whitespace-nowrap ${isExpiring(m) ? 'text-rose-800 font-bold' : ''}`}>{exp ? `${exp.slice(0, 10)}${exp.slice(0, 10) < today ? ', expired' : ''}` : 'Not recorded'}</td>
-              <td className="px-4 py-2.5 text-right">{canWork && <button className="btn btn-sm btn-quiet" onClick={() => setRestocking(m)}>Add stock</button>}</td></tr>; })}</tbody>
+              <td className="px-4 py-2.5">{canWork && <span className="flex justify-end gap-1.5"><button className="btn btn-sm btn-quiet whitespace-nowrap" aria-label={`Edit ${m.name}`} onClick={() => setEditing(m)}>Edit</button><button className="btn btn-sm btn-quiet whitespace-nowrap" aria-label={`Add stock of ${m.name}`} onClick={() => setRestocking(m)}>Add stock</button></span>}</td></tr>; })}</tbody>
           </table></div>
           {!stock.length && (loading ? <Loading bare /> : <p className="p-10 text-center text-sm text-muted-navy">{medicines.length ? 'No medicine matches.' : 'The stock list is empty. Add each medicine with its price. Until then every prescription is bought outside and MedCare bills nothing.'}</p>)}
         </section>
@@ -202,6 +204,7 @@ export const PharmacyPage: React.FC = () => {
           {field('supplier', 'Supplier', { required: true })}{field('batchNo', 'Batch number', { required: true })}{field('expiryDate', 'Expiry date', { required: true, type: 'date', min: today })}
         </form></Modal>}
       {pricing && <PriceDialog medicine={pricing} onClose={() => setPricing(null)} onSaved={load} />}
+      {editing && <StockEdit medicine={editing} onClose={() => setEditing(null)} onSaved={load} />}
       {restocking && <Modal title={`Add stock: ${restocking.name}`} onClose={() => setRestocking(null)} footer={<><button className="btn btn-quiet" onClick={() => setRestocking(null)}>Cancel</button><button className="btn btn-primary" form="restock" disabled={busy} aria-busy={busy}>Add stock</button></>}>
         <form id="restock" onSubmit={addStock} className="space-y-3"><p className="text-sm">{restocking.stockQuantity} in stock now{Number(restock.quantity) > 0 ? `, ${restocking.stockQuantity + Number(restock.quantity)} after this` : ''}.</p>
           <label className="block"><span className="label">Quantity received</span><input required type="number" min="1" className="field" value={restock.quantity} onChange={e => setRestock({ ...restock, quantity: e.target.value })} /></label>

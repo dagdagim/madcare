@@ -64,6 +64,7 @@ router.get('/pharmacy/prescriptions', auth_1.verifyToken, auth_1.staffOnly, apiC
 router.patch('/pharmacy/prescriptions/:id/dispense', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'pharmacist']), clinicalControllers_1.dispensePrescription);
 router.get('/pharmacy/medicines', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getMedicines);
 router.post('/pharmacy/medicines', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'pharmacist']), apiControllers_1.createMedicine);
+router.patch('/pharmacy/medicines/:id', auth_1.verifyToken, (0, auth_1.requireRole)(['pharmacist']), clinicalControllers_1.correctStock);
 router.patch('/pharmacy/medicines/:id/price', auth_1.verifyToken, (0, auth_1.requireRole)(['pharmacist']), clinicalControllers_1.setMedicinePrice);
 router.post('/pharmacy/prescriptions/:id/from-stock', auth_1.verifyToken, (0, auth_1.requireRole)(['pharmacist']), clinicalControllers_1.giveFromStock);
 router.patch('/pharmacy/medicines/:id/restock', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'pharmacist']), apiControllers_1.restockMedicine);

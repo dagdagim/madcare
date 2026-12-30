@@ -117,6 +117,7 @@ export const getPrescriptionsApi = () => api.get<IPrescription[]>('/pharmacy/pre
 export const dispensePrescriptionApi = (id: string) => api.patch<IPrescription>(`/pharmacy/prescriptions/${id}/dispense`);
 export const getMedicinesApi = () => api.get<IMedicine[]>('/pharmacy/medicines');
 export const createMedicineApi = (data: Partial<IMedicine>) => api.post<IMedicine>('/pharmacy/medicines', data);
+export const correctStockApi = (id: string, data: { countedFrom: number; stockQuantity: number; location: string; batches: IMedicine['batches'] }) => api.patch<IMedicine>(`/pharmacy/medicines/${id}`, data);
 export const setMedicinePriceApi = (id: string, sellingPrice: number) => api.patch<IMedicine>(`/pharmacy/medicines/${id}/price`, { sellingPrice });
 export const giveFromStockApi = (id: string) => api.post<IPrescription>(`/pharmacy/prescriptions/${id}/from-stock`);
 export const restockMedicineApi = (id: string, data: { quantityToAdd: number; batchNo?: string; expiryDate?: string }) => api.patch<IMedicine>(`/pharmacy/medicines/${id}/restock`, data);

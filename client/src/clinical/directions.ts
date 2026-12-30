@@ -71,10 +71,14 @@ export const directionsAm = (item: Partial<PrescriptionItem>): string => {
   return `${parts.join('፣ ')} ${route.amVerb}።${advice.length ? ` ${advice.join('። ')}።` : ''}`;
 };
 
-/** Tablets, capsules and similar are counted. Bottles, tubes and inhalers are counted as one pack. */
+/** What the doctor still has to fill in, in the words of the form. */
+export const missingFrom = (item: Partial<PrescriptionItem>): string[] =>
+  [(!item.doseAmount || !item.doseUnit) && 'dose', !item.route && 'route', !frequencyOf(item) && 'how often', !item.durationDays && 'days'].filter((x): x is string => !!x);
+
+/** Tablets, capsules and similar are counted. Bottles, tubes and inhalers are counted as one pack. 0 while the dose is not complete. */
 export const quantityFor = (item: Partial<PrescriptionItem>): number => {
   const f = frequencyOf(item);
-  if (!item.doseAmount || !f) return 1;
+  if (!item.doseAmount || !f || !item.durationDays) return 0;
   if (!['tablet', 'capsule', 'sachet', 'ampoule', 'vial'].includes(item.doseUnit || '')) return 1;
-  return Math.ceil(item.doseAmount * (f.code === 'STAT' ? 1 : f.perDay * (item.durationDays || 1)));
+  return Math.ceil(item.doseAmount * (f.code === 'STAT' ? 1 : f.perDay * item.durationDays));
 };

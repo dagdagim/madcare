@@ -202,19 +202,27 @@ export const RX_SETS: Array<{ name: string; medicines: string[] }> = [
   { name: 'Hypertension', medicines: ['Amlodipine 5mg', 'Enalapril Maleate 10mg'] }
 ];
 
+const letters = (name: string) => name.toLowerCase().replace(/[^a-z0-9]/g, '');
 const ingredient = (name: string) => name.toLowerCase().split(/[\s(/]/)[0];
 
-/** How each form on the pharmacy's list is taken. An injection has no usual route here, so the doctor must choose one. */
-const FORM_USE: Record<string, { doseUnit: string; route: string; doseAmount: number }> = {
-  Tablet: { doseUnit: 'tablet', route: 'Oral', doseAmount: 1 }, Capsule: { doseUnit: 'capsule', route: 'Oral', doseAmount: 1 }, Syrup: { doseUnit: 'ml', route: 'Oral', doseAmount: 5 },
-  Sachet: { doseUnit: 'sachet', route: 'Oral', doseAmount: 1 }, Inhaler: { doseUnit: 'puff', route: 'Inhaled', doseAmount: 2 }, Ointment: { doseUnit: 'application', route: 'Topical', doseAmount: 1 },
-  Injectable: { doseUnit: 'ampoule', route: '', doseAmount: 1 }, Drops: { doseUnit: 'drop', route: '', doseAmount: 1 }
+/** How each form on the pharmacy's list is counted and usually given. An empty route means the doctor must choose one. */
+const FORM_USE: Record<string, { doseUnit: string; route: string }> = {
+  Tablet: { doseUnit: 'tablet', route: 'Oral' }, Capsule: { doseUnit: 'capsule', route: 'Oral' }, Syrup: { doseUnit: 'ml', route: 'Oral' }, Sachet: { doseUnit: 'sachet', route: 'Oral' },
+  Inhaler: { doseUnit: 'puff', route: 'Inhaled' }, Ointment: { doseUnit: 'application', route: 'Topical' }, Injectable: { doseUnit: 'ampoule', route: '' }, Drops: { doseUnit: 'drop', route: '' }
 };
 
-/** `stockForm` is the form on the pharmacy's list. It wins over a guess, so an injection is never written as a tablet. */
+/**
+ * What to fill in when a medicine is chosen. The dose, how often and the days come only from DRUGS, for exactly that
+ * medicine and strength. Anything else is left empty for the doctor: a guess, or the dose of another strength, looks
+ * like advice. `stockForm` is the form on the pharmacy's list.
+ */
 export const defaultsFor = (medicineName: string, stockForm = ''): DrugDefault => {
-  const exact = DRUGS.find(d => d.medicineName.toLowerCase() === medicineName.toLowerCase());
-  const similar = DRUGS.find(d => ingredient(d.medicineName) === ingredient(medicineName) && /syrup|suspension/i.test(d.medicineName) === /syrup|suspension/i.test(medicineName));
-  const base = exact || similar || oral(medicineName, 'Tablet', 1, 'OD', 5), use = FORM_USE[stockForm];
-  return { ...base, ...(use && !exact && base.doseUnit !== use.doseUnit ? { ...use, form: stockForm } : {}), medicineName };
+  const known = DRUGS.find(d => letters(d.medicineName) === letters(medicineName));
+  if (known) return { ...known, medicineName };
+  const use = { ...(FORM_USE[stockForm] || { doseUnit: '', route: '' }) };
+  if (stockForm === 'Injectable' && /\bvial\b/i.test(medicineName)) use.doseUnit = 'vial';
+  if (stockForm === 'Ointment' && /\b(eye|ear|vaginal|rectal)\b/i.test(medicineName)) use.route = '';
+  // Advice such as "Do not drink alcohol" is the same for every strength.
+  const sameKind = DRUGS.find(d => ingredient(d.medicineName) === ingredient(medicineName) && d.doseUnit === use.doseUnit);
+  return { medicineName, form: stockForm, ...use, doseAmount: undefined, frequencyCode: '', durationDays: 0, instructions: sameKind?.instructions || '' };
 };
