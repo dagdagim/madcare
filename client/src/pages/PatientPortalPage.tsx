@@ -4,6 +4,7 @@ import { PatientChart } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { CarePathway } from '../components/CarePathway';
 import { VisitSummary } from '../components/VisitSummary';
+import { bloodGroupOf } from '../clinical/pathway';
 import { directions, directionsAm } from '../clinical/directions';
 import { hospitalDate } from '../clinical/hospitalDay';
 import { errorText } from '../utils/notify';
@@ -35,7 +36,7 @@ export const PatientPortalPage: React.FC = () => {
 
   return (
     <div className="p-4 md:p-6 space-y-5 max-w-5xl">
-      <div><h1 className="text-2xl font-bold">{patient.fullName}</h1><p className="hint">{patient.patientId}, {patient.age} years, {patient.gender}{patient.bloodGroup && !/pending|unknown/i.test(patient.bloodGroup) ? `, blood group ${patient.bloodGroup}` : ''}</p></div>
+      <div><h1 className="text-2xl font-bold">{patient.fullName}</h1><p className="hint">{patient.patientId}, {patient.age} years, {patient.gender}, blood group {bloodGroupOf(patient.bloodGroup)}</p></div>
       {current && <section className="card p-4 md:p-5 space-y-3"><div className="flex flex-wrap justify-between gap-2"><h2 className="font-bold">Your visit today, token {current.queueToken}</h2><StatusBadge status={current.status} /></div><CarePathway status={current.status} /></section>}
 
       <div className="grid md:grid-cols-2 gap-5 items-start">

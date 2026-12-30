@@ -7,6 +7,7 @@ const clinicalControllers_1 = require("../controllers/clinicalControllers");
 const wardControllers_1 = require("../controllers/wardControllers");
 const displayControllers_1 = require("../controllers/displayControllers");
 const reminderControllers_1 = require("../controllers/reminderControllers");
+const patientNumberController_1 = require("../controllers/patientNumberController");
 const ministryReportController_1 = require("../controllers/ministryReportController");
 const router = (0, express_1.Router)();
 const doctors = (0, auth_1.requireRole)(['doctor']);
@@ -33,6 +34,8 @@ router.get('/treatments/pending', auth_1.verifyToken, (0, auth_1.requireRole)(['
 router.patch('/treatments/:visitId/:treatmentId/done', auth_1.verifyToken, (0, auth_1.requireRole)(['nurse', 'doctor']), clinicalControllers_1.completeTreatment);
 router.get('/consultations/visit/:visitId', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getConsultationByVisit);
 // Patient chart: staff see any chart, a patient account sees only its own
+router.get('/patients/:id/number', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), patientNumberController_1.getPatientNumber);
+router.post('/patients/:id/number/sms', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), patientNumberController_1.textPatientNumber);
 router.get('/patients/:id/chart', auth_1.verifyToken, (0, auth_1.requireRole)(['doctor', 'nurse']), clinicalControllers_1.getPatientChart);
 router.get('/portal/me', auth_1.verifyToken, clinicalControllers_1.getMyChart);
 // Laboratory

@@ -26,6 +26,7 @@ To keep records, create an empty PostgreSQL database and put its address in `ser
 1. Put `MONGODB_URI` (the old database) and `DATABASE_URL` (the new, empty one) in `server/.env`.
 2. `npm run build`
 3. `npm run db:copy -- --check` reads and checks every record and writes nothing.
+   It also counts the patients with blood group O+. The old program wrote O+ when the group was not known, so add `--blood-group-unknown` to the next steps, unless every O+ has been checked (`--blood-group-keep`).
 4. `npm run db:copy` copies everything in one step, then reads it back and compares it. If anything fails while copying, nothing is saved.
 5. On the day of the switch: stop the old server so nobody can add records, run `npm run db:copy -- --refresh`, then start the new server.
 

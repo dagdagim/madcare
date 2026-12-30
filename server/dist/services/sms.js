@@ -12,9 +12,12 @@ const viaHttp = async (to, text) => {
         ...(method === 'GET' ? {} : { body: fill(process.env.SMS_BODY || '{"to":"{{to}}","message":"{{text}}","from":"{{from}}"}', values, s => JSON.stringify(s).slice(1, -1)) }),
         signal: AbortSignal.timeout(15000)
     });
-    // The gateway's reply may repeat the key, so only the status is kept.
+    // The gateway's reply may repeat the key, so it is never shown or kept.
     if (!response.ok)
         throw new Error(`The SMS gateway answered ${response.status}.`);
+    const expected = process.env.SMS_OK_TEXT?.replace(/\s/g, '');
+    if (expected && !(await response.text()).replace(/\s/g, '').includes(expected))
+        throw new Error('The SMS gateway did not accept the message.');
 };
 const PROVIDERS = {
     test: { needs: [], send: async () => undefined },

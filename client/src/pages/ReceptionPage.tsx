@@ -4,7 +4,7 @@ import { AlertTriangle, IdCard, Search, UserPlus } from 'lucide-react';
 import { createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi } from '../services/api';
 import { Appointment, Invoice, Patient, Visit } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
-import { PatientCardModal } from '../components/PatientCardModal';
+import { PatientNumberDialog } from '../components/PatientNumberDialog';
 import { balanceOf, PaymentDialog, Receipt } from '../components/PaymentDialog';
 import { Modal } from '../components/Modal';
 import { CarePathway } from '../components/CarePathway';
@@ -44,8 +44,10 @@ export const ReceptionPage: React.FC = () => {
   const [billQuery, setBillQuery] = useState('');
   const [showPaid, setShowPaid] = useState(false);
   const [paying, setPaying] = useState<Invoice | null>(null);
+  // After registration the patient first gets the number, then pays the card fee.
+  const [giving, setGiving] = useState<{ patient: Patient; bill?: Invoice } | null>(null);
   const [receipt, setReceipt] = useState<Invoice | null>(null);
-  const [dialog, setDialog] = useState<'' | 'patient' | 'visit' | 'emergency' | 'card'>('');
+  const [dialog, setDialog] = useState<'' | 'patient' | 'visit' | 'emergency'>('');
   const [form, setForm] = useState(NEW_PATIENT);
   const [emergency, setEmergency] = useState(EMERGENCY);
   const [visitForm, setVisitForm] = useState({ department: DEPARTMENTS[0], reason: '' });
@@ -142,7 +144,7 @@ export const ReceptionPage: React.FC = () => {
       if (form.startVisit) await createVisitApi({ patientId: patient.patientId, visitType: 'Outpatient', department: form.department, reasonForVisit: form.reason.trim() });
       notify.success(`${patient.fullName} is registered as ${patient.patientId}${form.startVisit ? ' and is on the triage list' : ''}.`);
       await Promise.all([search(patient.patientId), loadDesk()]);
-      if (bill && !form.exempt) setPaying(bill);
+      setGiving({ patient, bill: bill && !form.exempt ? bill : undefined });
     }, 'Registration did not finish. Search for the patient before trying again.');
   };
 
@@ -232,7 +234,7 @@ export const ReceptionPage: React.FC = () => {
               <section className="card p-4 md:p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div><h2 className="text-xl font-bold">{file.patient.fullName}</h2><p className="hint">{file.patient.patientId}, {file.patient.age} years, {file.patient.gender}</p></div>
-                  <div className="flex gap-2"><button className="btn btn-quiet" onClick={() => setDialog('card')}><IdCard className="w-4 h-4" />Card</button><button className="btn btn-primary" onClick={() => setDialog('visit')}>Start a visit</button></div>
+                  <div className="flex gap-2"><button className="btn btn-quiet" onClick={() => setGiving({ patient: file.patient })}><IdCard className="w-4 h-4" />Patient number</button><button className="btn btn-primary" onClick={() => setDialog('visit')}>Start a visit</button></div>
                 </div>
                 <dl className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 text-sm">
                   {[['Phone', file.patient.phone], ['Emergency contact', [file.patient.emergencyContactName, file.patient.emergencyContactPhone].filter(x => x && x !== 'N/A').join(', ')], ['Allergies', known(file.patient.allergies).join(', ')], ['Insurance', [file.patient.insuranceProvider, file.patient.insurancePolicyNumber].filter(Boolean).join(', ')]].map(([k, v]) => <div key={k}><dt className="hint">{k}</dt><dd className={`font-semibold ${k === 'Allergies' && v ? 'text-rose-800' : ''}`}>{v || 'Not recorded'}</dd></div>)}
@@ -316,7 +318,7 @@ export const ReceptionPage: React.FC = () => {
           </form>
         </Modal>
       )}
-      {dialog === 'card' && file && <PatientCardModal patient={file.patient} onClose={() => setDialog('')} />}
+      {giving && <PatientNumberDialog patient={giving.patient} onClose={() => { if (giving.bill) setPaying(giving.bill); setGiving(null); }} />}
       {paying && <PaymentDialog invoice={paying} onClose={() => setPaying(null)} onPaid={paid => { setPaying(null); setReceipt(paid); loadDesk(); if (openId) openFile(openId); }} />}
       {receipt && <Receipt invoice={receipt} onClose={() => setReceipt(null)} />}
     </div>

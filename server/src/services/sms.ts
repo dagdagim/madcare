@@ -9,6 +9,7 @@ import { repos } from '../config/repo';
  *   SMS_HEADERS   JSON, for example {"Authorization":"Bearer YOUR_KEY"}
  *   SMS_BODY      JSON the gateway expects, with {{to}}, {{text}} and {{from}} where they belong
  *   SMS_SENDER    the approved sender name or short code
+ *   SMS_OK_TEXT   words that are in the reply only when the message was accepted. Some gateways answer 200 for a refusal too
  *
  * With GET, put {{to}}, {{text}} and {{from}} in SMS_URL instead.
  */
@@ -26,8 +27,10 @@ const viaHttp: Send = async (to, text) => {
     ...(method === 'GET' ? {} : { body: fill(process.env.SMS_BODY || '{"to":"{{to}}","message":"{{text}}","from":"{{from}}"}', values, s => JSON.stringify(s).slice(1, -1)) }),
     signal: AbortSignal.timeout(15000)
   });
-  // The gateway's reply may repeat the key, so only the status is kept.
+  // The gateway's reply may repeat the key, so it is never shown or kept.
   if (!response.ok) throw new Error(`The SMS gateway answered ${response.status}.`);
+  const expected = process.env.SMS_OK_TEXT?.replace(/\s/g, '');
+  if (expected && !(await response.text()).replace(/\s/g, '').includes(expected)) throw new Error('The SMS gateway did not accept the message.');
 };
 
 const PROVIDERS: Record<string, { needs: string[]; send: Send }> = {

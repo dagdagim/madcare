@@ -40,3 +40,6 @@ export const waitedFor = (since: string | Date): string => {
 
 /** Leaves out entries such as "None", so they are never shown as an allergy. Keep in step with prescriptionSafety.ts. */
 export const known = (list?: string[]) => (list || []).filter(x => x && !/^(none|none known|nil|no|n\/a|nkda|unknown|no allergies|no known allergies)\.?$/i.test(x.trim()));
+
+/** Never guess a blood group: without a test it is Unknown. */
+export const bloodGroupOf = (group?: string) => (group && !/pending|unknown/i.test(group) ? group : 'Unknown');

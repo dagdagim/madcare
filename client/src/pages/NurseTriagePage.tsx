@@ -200,7 +200,7 @@ export const NurseTriagePage: React.FC = () => {
               {(flagged.length > 0 || vitals.bmi) && <p className="text-sm">{vitals.bmi ? <span>BMI {vitals.bmi}. </span> : null}{flagged.length > 0 && <span className="text-rose-800 font-bold">Outside the usual range: {flagged.map(r => `${r.label} ${r.value} (${r.flag})`).join(', ')}.</span>}</p>}
 
               <div className="grid sm:grid-cols-[12rem_minmax(0,1fr)] gap-3">
-                <label><span className="label">Blood group</span><select className="field" value={form.bloodGroup || knownGroup} onChange={e => set({ bloodGroup: e.target.value })}><option value="">Not known</option>{['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(g => <option key={g}>{g}</option>)}</select></label>
+                <label><span className="label">Blood group</span><select className="field" value={form.bloodGroup || knownGroup} onChange={e => set({ bloodGroup: e.target.value })}><option value="">Unknown</option>{['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(g => <option key={g}>{g}</option>)}</select></label>
                 <label><span className="label">Nurse’s note</span><input className="field" value={form.notes} onChange={e => set({ notes: e.target.value })} /></label>
               </div>
               <div className="flex justify-end"><button className="btn btn-primary" disabled={!!saving} aria-busy={!!saving}>{saving ? 'Saving…' : 'Save and send to doctor'}</button></div>

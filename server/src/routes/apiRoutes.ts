@@ -61,6 +61,7 @@ import {
 } from '../controllers/wardControllers';
 import { callPatient, getDisplay } from '../controllers/displayControllers';
 import { getReminders, runReminders } from '../controllers/reminderControllers';
+import { getPatientNumber, textPatientNumber } from '../controllers/patientNumberController';
 import { getMinistryReport } from '../controllers/ministryReportController';
 
 const router = Router();
@@ -94,6 +95,8 @@ router.patch('/treatments/:visitId/:treatmentId/done', verifyToken, requireRole(
 router.get('/consultations/visit/:visitId', verifyToken, staffOnly, getConsultationByVisit);
 
 // Patient chart: staff see any chart, a patient account sees only its own
+router.get('/patients/:id/number', verifyToken, requireRole(['receptionist']), getPatientNumber);
+router.post('/patients/:id/number/sms', verifyToken, requireRole(['receptionist']), textPatientNumber);
 router.get('/patients/:id/chart', verifyToken, requireRole(['doctor', 'nurse']), getPatientChart);
 router.get('/portal/me', verifyToken, getMyChart);
 

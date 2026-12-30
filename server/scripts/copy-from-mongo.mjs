@@ -5,6 +5,10 @@
 //   npm run db:copy                copy into an empty PostgreSQL
 //   npm run db:copy -- --refresh   copy again over an earlier copy, before anyone has worked in PostgreSQL
 //
+// The old program wrote "O+" for every patient whose blood group was not known, so an O+ in it may be false. If there are any, choose:
+//   --blood-group-unknown   O+ becomes "Unknown" until the patient is tested (safer)
+//   --blood-group-keep      O+ is copied as it is
+//
 // Both addresses come from the environment or from server/.env: MONGODB_URI and DATABASE_URL.
 import 'dotenv/config';
 import { isDeepStrictEqual } from 'node:util';
@@ -23,6 +27,7 @@ const COPIES = [
 ];
 const checkOnly = process.argv.includes('--check');
 const refresh = process.argv.includes('--refresh');
+const clearO = process.argv.includes('--blood-group-unknown'), keepO = process.argv.includes('--blood-group-keep');
 const stop = message => { throw Object.assign(new Error(message), { plain: true }); };
 
 /** The names of fields that the new tables have no place for. MongoDB's own _id and __v inside lists are not data. */
@@ -88,7 +93,12 @@ const main = async () => {
   if (lost.size) console.log(`Fields that the program does not use and that stay behind:\n${[...lost].map(([f, n]) => `  ${f} (${n} records)`).join('\n')}`);
   if (problems.length) stop(`${problems.length} records can not be copied until they are corrected in MongoDB. Nothing was written.\n${problems.slice(0, 50).map(p => `  ${p}`).join('\n')}`);
   if (!total) stop('MongoDB holds no records. Check that MONGODB_URI names the right database.');
+  const doubtful = data.find(d => d.table === schema.patients).rows.filter(p => p.bloodGroup === 'O+');
+  if (doubtful.length) console.log(`${doubtful.length} patients have the blood group O+. The old program also wrote O+ when the group was not known, so these may be false.`);
   if (checkOnly) return console.log(`All ${total} records can be copied. Nothing was written.`);
+
+  if (doubtful.length && clearO === keepO) stop('Choose --blood-group-unknown (safer) or --blood-group-keep. Nothing was written.');
+  if (clearO) for (const p of doubtful) p.bloodGroup = 'Unknown';
 
   const db = await connectTo(DATABASE_URL);
   for (const d of data) {

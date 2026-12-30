@@ -10,7 +10,7 @@ import { Token } from '../../components/Token';
 import { VisitSummary } from '../../components/VisitSummary';
 import { useSocket } from '../../context/SocketContext';
 import { readVitals } from '../../clinical/vitals';
-import { known, waitedFor } from '../../clinical/pathway';
+import { bloodGroupOf, known, waitedFor } from '../../clinical/pathway';
 import { errorText, notify } from '../../utils/notify';
 import { NoteTab } from './NoteTab';
 import { TestsTab } from './TestsTab';
@@ -191,7 +191,7 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-xl font-bold">{patient.fullName}</h1>
               <Token>{visit.queueToken}</Token>
-              <span className="text-sm">{patient.age} years, {patient.gender}{patient.bloodGroup && !/pending|unknown/i.test(patient.bloodGroup) ? `, blood group ${patient.bloodGroup}` : ''}</span>
+              <span className="text-sm">{patient.age} years, {patient.gender}, blood group {bloodGroupOf(patient.bloodGroup)}</span>
               <StatusBadge status={visit.status} />
             </div>
             <p className="hint">{patient.patientId}, arrived {waitedFor(visit.registrationDate)} ago</p>

@@ -449,6 +449,7 @@ export interface IWardMedicine extends IWardMedicineDraft {
 }
 export interface IRoomCall { token: string; room: string; calledAt: string }
 export interface IDisplay { calls: IRoomCall[]; waiting: { triage: number; doctor: number; pharmacy: number } }
+export interface IPatientNumber { ready: boolean; test: boolean; phoneOk: boolean; text: string; last: { status: string; at: string } | null }
 export interface IReminders {
   provider: string; known: boolean; missing: string[]; ready: boolean; date: string; sendsFrom: number; sendsUntil: number; example: string;
   appointments: Array<{ appointmentId: string; patientName: string; timeSlot: string; phone: string; phoneOk: boolean; status: string | null; error?: string }>;

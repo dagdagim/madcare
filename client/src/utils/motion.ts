@@ -40,6 +40,7 @@ export const fadeAway = (el: HTMLElement | null) => {
   const from = el.querySelectorAll('.overflow-y-auto');
   copy.querySelectorAll('.overflow-y-auto').forEach((x, i) => { x.scrollTop = from[i]?.scrollTop || 0; });
   setTimeout(() => copy.remove(), 150);
+  queueMicrotask(() => { if (el.isConnected) copy.remove(); }); // Development mode closes and reopens everything once. Nothing really left.
 };
 
 const CHOSEN = ['aria-pressed', 'aria-selected', 'aria-current'];

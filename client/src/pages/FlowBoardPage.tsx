@@ -15,9 +15,10 @@ import { errorText } from '../utils/notify';
 
 /** When a patient moves to another column, the card travels there, so the eye can follow it. */
 const moveCards = (update: () => void) => {
-  const doc = document as Document & { startViewTransition?: (cb: () => void) => { finished: Promise<void> } };
+  const doc = document as Document & { startViewTransition?: (cb: () => void) => { ready: Promise<void>; finished: Promise<void> } };
   if (!doc.startViewTransition || document.hidden || matchMedia('(prefers-reduced-motion: reduce)').matches) return update();
-  doc.startViewTransition(() => flushSync(update)).finished.catch(() => undefined);
+  const move = doc.startViewTransition(() => flushSync(update));
+  [move.ready, move.finished].forEach(x => x.catch(() => undefined)); // The next change may cut a movement short.
 };
 
 /** Every patient in the building, by where they are now. */

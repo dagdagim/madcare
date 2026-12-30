@@ -26,6 +26,7 @@ import {
   IDueDose,
   IMinistryReport,
   IReminders,
+  IPatientNumber,
   IRoomCall,
   IWardMedicine,
   IWardMedicineDraft
@@ -142,6 +143,8 @@ export const createAppointmentApi = (data: Partial<IAppointment>) => api.post<IA
 export const createPublicAppointmentApi = (data: any) => api.post<IAppointment>('/public/appointments', data);
 
 // Appointment reminders
+export const getPatientNumberApi = (patientId: string) => api.get<IPatientNumber>(`/patients/${patientId}/number`);
+export const textPatientNumberApi = (patientId: string) => api.post<{ status: string }>(`/patients/${patientId}/number/sms`);
 export const getRemindersApi = () => api.get<IReminders>('/reminders');
 export const runRemindersApi = () => api.post<{ sent: number; failed: number }>('/reminders/run');
 

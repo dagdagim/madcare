@@ -132,7 +132,7 @@ test('reminders go out once, only to real mobile numbers', { skip: !process.env.
   const received = [];
   const gateway = http.createServer((req, res) => {
     let body = '';
-    req.on('data', d => { body += d; }).on('end', () => { received.push(JSON.parse(body)); res.end('{}'); });
+    req.on('data', d => { body += d; }).on('end', () => { received.push(JSON.parse(body)); res.end('{"acknowledge": "success"}'); });
   });
   await new Promise(r => gateway.listen(Number(process.env.SMS_STUB_PORT), '127.0.0.1', r));
   t.after(() => gateway.close());
@@ -147,4 +147,42 @@ test('reminders go out once, only to real mobile numbers', { skip: !process.env.
   const list = ok(await call('receptionist', 'GET', '/reminders')).appointments;
   assert.ok(list.some(a => a.phone === phone && a.status === 'SENT'));
   assert.ok(list.some(a => a.phone === '011 550 0000' && a.status === 'FAILED' && a.error));
+});
+
+test('a patient gets the number by SMS once, and never a guessed blood group', { skip: !process.env.SMS_STUB_PORT }, async t => {
+  const received = [];
+  let accepts = false;
+  const gateway = http.createServer((req, res) => {
+    let body = '';
+    req.on('data', d => { body += d; }).on('end', () => { received.push(JSON.parse(body)); res.end(JSON.stringify({ acknowledge: accepts ? 'success' : 'failure' })); });
+  });
+  await new Promise(r => gateway.listen(Number(process.env.SMS_STUB_PORT), '127.0.0.1', r));
+  t.after(() => gateway.close());
+  const phone = `09${String(Date.now()).slice(-8)}`;
+  const register = extra => call('receptionist', 'POST', '/patients', { fullName: 'Abebe "Test" Kebede', dob: '1990-01-01', age: 36, gender: 'Male', phone, allergies: ['Penicillin'], chronicConditions: [], ...extra });
+  const p = ok(await register(), 201);
+  assert.equal(p.bloodGroup, 'Unknown');
+
+  const before = ok(await call('receptionist', 'GET', `/patients/${p.patientId}/number`));
+  assert.ok(before.ready && before.phoneOk && before.last === null);
+  assert.ok(before.text.includes(p.patientId) && before.text.includes('Abebe') && !before.text.includes('Penicillin'), 'the name and number, nothing about health');
+
+  const send = () => call('receptionist', 'POST', `/patients/${p.patientId}/number/sms`);
+  const refused = await send();
+  assert.equal(refused.status, 502, 'a gateway that answers 200 but refuses is a failure');
+  accepts = true;
+  const two = await Promise.all([send(), send()]);
+  assert.deepEqual(two.map(r => r.status).sort(), [200, 409], 'two clicks send one message');
+  assert.equal(received.length, 2);
+  assert.equal(received[1].to, `+251${phone.slice(1)}`);
+  assert.equal(received[1].message, before.text);
+  assert.equal((await send()).status, 409, 'not again within a minute');
+  assert.equal(ok(await call('receptionist', 'GET', `/patients/${p.patientId}/number`)).last.status, 'SENT');
+
+  const landline = ok(await register({ phone: '011 550 0000' }), 201);
+  assert.equal(ok(await call('receptionist', 'GET', `/patients/${landline.patientId}/number`)).phoneOk, false);
+  assert.equal((await call('receptionist', 'POST', `/patients/${landline.patientId}/number/sms`)).status, 400);
+  assert.equal((await call('receptionist', 'POST', '/patients/MC-0000-000000/number/sms')).status, 404);
+  for (const role of ['patient', 'lab']) assert.equal((await call(role, 'POST', `/patients/${p.patientId}/number/sms`)).status, 403);
+  assert.equal(received.length, 2);
 });

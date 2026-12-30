@@ -434,7 +434,7 @@ export const createPublicAppointment = async (req: any, res: Response) => {
       || (await newPatient({
         fullName: patientName, phone: patientPhone, email: patientEmail || '', gender: gender || 'Other',
         age: years, dob: `${year - years}-01-01`, emergencyContactName: 'Self', emergencyContactPhone: patientPhone,
-        bloodGroup: 'Pending Triage', allergies: [], chronicConditions: []
+        bloodGroup: 'Unknown', allergies: [], chronicConditions: []
       })).patientId;
 
     const appointment = await newAppointment({
