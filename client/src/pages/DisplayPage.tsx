@@ -37,6 +37,7 @@ export const DisplayPage: React.FC = () => {
   const [current, setCurrent] = useState<IRoomCall | null>(null);
   const [online, setOnline] = useState(true);
   const [now, setNow] = useState(new Date());
+  const clockError = useRef(0);
   const [sound, setSound] = useState(false);
   const audio = useRef<AudioContext>();
   const soundOn = useRef(false);
@@ -63,6 +64,7 @@ export const DisplayPage: React.FC = () => {
   const load = useCallback(async () => {
     try {
       const { data: fresh } = await getDisplayApi();
+      clockError.current = new Date(fresh.now).getTime() - Date.now();
       setData(fresh);
       setOnline(true);
       if (seen.current) [...fresh.calls].reverse().forEach(add);
@@ -100,7 +102,12 @@ export const DisplayPage: React.FC = () => {
   };
 
   const calledBefore = useRows<HTMLUListElement>(String(!data), '#1f6f6c');
-  const recent = (data?.calls || []).filter(c => !current || idOf(c) !== idOf(current)).filter((c, i, all) => all.findIndex(x => x.token === c.token && x.room === c.room) === i && c.token !== current?.token).slice(0, 5);
+  // A call stays big for two minutes. Then it moves to "Called before", also when the connection is lost.
+  const isNew = (c: IRoomCall) => now.getTime() + clockError.current - new Date(c.calledAt).getTime() < (data?.onScreen ?? 120000);
+  const shown = current && isNew(current) ? current : null;
+  const others = (data?.calls || []).filter((c, i, all) => c.token !== shown?.token && all.findIndex(x => x.token === c.token) === i);
+  const also = shown ? others.filter(isNew).slice(0, 4) : [];
+  const recent = others.filter(c => !also.includes(c)).slice(0, 5);
   const counts = data && ([['Triage', 'ትሪያጅ', data.waiting.triage], ['Doctor', 'ሐኪም', data.waiting.doctor], ['Pharmacy', 'ፋርማሲ', data.waiting.pharmacy]] as const);
 
   return (
@@ -119,13 +126,14 @@ export const DisplayPage: React.FC = () => {
 
       <main className="flex-1 grid lg:grid-cols-[minmax(0,1fr)_32vw]">
         <section className="px-[3vw] py-[3vh] flex flex-col justify-center" aria-live="assertive" aria-atomic="true">
-          {current ? <>
-            <p className="flaps" key={idOf(current)} aria-hidden="true">{current.token.split('').map((c, i) => c === '-' ? <span key={i} className="w-[.12em]" /> : <span key={i} className="flap" style={{ animationDelay: `${i * 90}ms` }}>{c}</span>)}</p>
-            <p className="sr-only">Token {current.token}, please go to {current.room}</p>
-            <div key={`${idOf(current)} room`} className="tv-room">
+          {shown ? <>
+            <p className="flaps" key={idOf(shown)} aria-hidden="true">{shown.token.split('').map((c, i) => c === '-' ? <span key={i} className="w-[.12em]" /> : <span key={i} className="flap" style={{ animationDelay: `${i * 90}ms` }}>{c}</span>)}</p>
+            <p className="sr-only">Token {shown.token}, please go to {shown.room}</p>
+            <div key={`${idOf(shown)} room`} className="tv-room">
             <p className="tv-m text-white/80 mt-[4vh]" aria-hidden="true">Please go to</p>
-            <p className="tv-xl font-bold break-words" aria-hidden="true">{current.room}</p>
-            <p lang="am" className="tv-l text-soft-aqua mt-[1.5vh]" aria-hidden="true">እባክዎ ወደ {roomAm(current.room)} ይሂዱ</p></div>
+            <p className="tv-xl font-bold break-words" aria-hidden="true">{shown.room}</p>
+            <p lang="am" className="tv-l text-soft-aqua mt-[1.5vh]" aria-hidden="true">እባክዎ ወደ {roomAm(shown.room)} ይሂዱ</p></div>
+            {also.length > 0 && <div className="mt-[4vh] border-t border-white/20 pt-[2vh]"><h2 className="tv-s text-white/75">Also called now</h2><ul className="flex flex-wrap gap-x-[3.5vw] gap-y-[1vh] mt-[.6vh]">{also.map(c => <li key={idOf(c)} className="tv-m"><strong className="tabular">{c.token}</strong> {c.room}</li>)}</ul></div>}
           </> : <>
             <p className="tv-xl font-bold">Please keep your ticket.</p>
             <p className="tv-l text-white/85 mt-[1vh]">Your number appears here when it is your turn.</p>

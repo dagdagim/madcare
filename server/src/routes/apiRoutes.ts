@@ -50,15 +50,19 @@ import {
   createPrescription,
   cancelPrescription,
   dispensePrescription,
+  giveFromStock,
+  setMedicinePrice,
   processPayment
 } from '../controllers/clinicalControllers';
 import {
   createAdmission, dischargeAdmission, getDueDoses, getWardMedicines, orderWardMedicine, previewWardMedicine, recordDose, stopWardMedicine
 } from '../controllers/wardControllers';
-import { callPatient, getDisplay } from '../controllers/displayControllers';
+import { savePatientDetails } from '../controllers/patientDetailsController';
+import { callPatient, getDisplay, skipPatient } from '../controllers/displayControllers';
 import { getReminders, runReminders } from '../controllers/reminderControllers';
 import { changePassword, closeUser, createUser, getCurrentUser, getUsers, login, reopenUser, resetPassword } from '../controllers/accountControllers';
 import { getPatientNumber, textPatientNumber } from '../controllers/patientNumberController';
+import { cancelChapa, chapaCalled, chapaRefunded, getChapa, getChapaPayment, startChapa } from '../controllers/chapaControllers';
 import { getMinistryReport } from '../controllers/ministryReportController';
 
 const router = Router();
@@ -95,6 +99,7 @@ router.get('/consultations/visit/:visitId', verifyToken, staffOnly, getConsultat
 // Patient chart: staff see any chart, a patient account sees only its own
 router.get('/patients/:id/number', verifyToken, requireRole(['receptionist']), getPatientNumber);
 router.post('/patients/:id/number/sms', verifyToken, requireRole(['receptionist']), textPatientNumber);
+router.patch('/patients/:id/details', verifyToken, requireRole(['nurse', 'doctor', 'lab_tech', 'receptionist']), savePatientDetails);
 router.get('/patients/:id/chart', verifyToken, requireRole(['doctor', 'nurse']), getPatientChart);
 router.get('/portal/me', verifyToken, getMyChart);
 
@@ -122,6 +127,8 @@ router.get('/pharmacy/prescriptions', verifyToken, staffOnly, getPrescriptions);
 router.patch('/pharmacy/prescriptions/:id/dispense', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), dispensePrescription);
 router.get('/pharmacy/medicines', verifyToken, staffOnly, getMedicines);
 router.post('/pharmacy/medicines', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), createMedicine);
+router.patch('/pharmacy/medicines/:id/price', verifyToken, requireRole(['pharmacist']), setMedicinePrice);
+router.post('/pharmacy/prescriptions/:id/from-stock', verifyToken, requireRole(['pharmacist']), giveFromStock);
 router.patch('/pharmacy/medicines/:id/restock', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), restockMedicine);
 
 // Inpatient Wards
@@ -140,12 +147,21 @@ router.post('/ward/medicines/:orderNo/doses', verifyToken, requireRole(['nurse']
 
 // Waiting-room screen
 router.post('/visits/:id/call', verifyToken, staffOnly, callPatient);
+router.post('/visits/:id/skip', verifyToken, staffOnly, skipPatient);
 router.get('/public/display', getDisplay);
 
 // Billing & Finance
 router.post('/billing/invoices', verifyToken, requireRole(['super_admin', 'admin', 'receptionist', 'doctor', 'cashier', 'accountant']), createInvoice);
 router.get('/billing/invoices', verifyToken, staffOnly, getInvoices);
 router.post('/billing/invoices/:id/pay', verifyToken, requireRole(['super_admin', 'admin', 'receptionist', 'cashier', 'accountant']), processPayment);
+
+// Payments on Chapa's page
+router.get('/billing/chapa', verifyToken, cashDesk, getChapa);
+router.post('/billing/invoices/:id/chapa', verifyToken, cashDesk, startChapa);
+router.get('/billing/chapa/:txRef', verifyToken, cashDesk, getChapaPayment);
+router.post('/billing/chapa/:txRef/cancel', verifyToken, cashDesk, cancelChapa);
+router.post('/billing/chapa/:txRef/refunded', verifyToken, requireRole(['cashier', 'accountant']), chapaRefunded);
+router.all('/public/chapa', chapaCalled);
 
 // Appointments
 router.get('/appointments', verifyToken, staffOnly, getAppointments);

@@ -31,6 +31,17 @@ export const flagFor = (value: string, range: string, limits: Pick<IAnalyteRefer
   return 'Normal';
 };
 
+/** Only the parts that fit the answers so far. */
+export const askedFor = <T extends Pick<IAnalyteReference, 'name' | 'when'>>(parts: T[], answer: (name: string) => string) => parts.filter(p => !p.when || answer(p.when.name) === p.when.is);
+
+export const readingFor = (value: string, range: string, part: Partial<IAnalyteReference> = {}): string => {
+  if (part.words) return '';
+  if (!part.choices) return flagFor(value, range, part);
+  if (!part.range || !part.choices.includes(value)) return '';
+  if ((part.normal || [part.range]).includes(value)) return /^(negative|non-reactive)$/i.test(value) ? 'Negative' : 'Normal';
+  return part.abnormal || (/^(positive|reactive)$/i.test(value) ? value : 'Abnormal');
+};
+
 /** Where a value sits on a scale whose middle third is the normal range, from 0 to 1. */
 export const positionIn = (value: string, range: string): number | null => {
   const n = readNumber(value), r = readRange(range);

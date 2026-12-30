@@ -1,5 +1,5 @@
 import { sql } from 'drizzle-orm';
-import { AnyPgColumn, bigint, boolean, check, doublePrecision, index, jsonb, numeric, pgTable, text, timestamp } from 'drizzle-orm/pg-core';
+import { AnyPgColumn, bigint, boolean, check, doublePrecision, index, jsonb, numeric, pgTable, text, timestamp, uniqueIndex } from 'drizzle-orm/pg-core';
 import { z } from 'zod';
 
 // Column names are written in snake_case by Drizzle (see `casing` in client.ts and drizzle.config.ts).
@@ -52,8 +52,13 @@ export const patients = pgTable('patients', {
   emergencyContactPhone: text().notNull().default('N/A'),
   nationalId: text(),
   bloodGroup: text().notNull().default('Unknown'),
+  /** Set when our own lab tested the group. After that only a doctor or the lab can change it. */
+  bloodGroupConfirmedAt: moment(),
+  bloodGroupConfirmedBy: text(),
+  heightCm: doublePrecision(),
   allergies: list(),
   chronicConditions: list(),
+  longTermMedicines: list(),
   previousSurgeries: list(),
   familyHistory: list(),
   insuranceProvider: text(),
@@ -77,6 +82,8 @@ export const visits = pgTable('visits', {
   triageLevel: text(),
   calledTo: text(),
   calledAt: moment(),
+  /** The patient did not come when called. They stay in the queue, behind the people who were already waiting. */
+  skippedAt: moment(),
   registrationDate: created(),
   dischargeDate: moment()
 }, t => [
@@ -251,6 +258,30 @@ export const invoices = pgTable('invoices', {
 }, t => [
   index().on(t.visitId), index().on(t.orderId), index().on(t.patientId), index().on(t.paymentStatus), index().on(t.paidAt),
   oneOf('invoices_payment_known', t.paymentStatus, ['UNPAID', 'PARTIAL', 'PAID', 'CANCELLED'])
+]);
+
+/** Payments made on Chapa's page. A row is kept for every link, so money can always be traced to a bill. */
+export const chapaPayments = pgTable('chapa_payments', {
+  ...base(),
+  txRef: text().notNull().unique(),
+  invoiceId: text().notNull().references(() => invoices.invoiceId),
+  amount: money().notNull(),
+  checkoutUrl: text(),
+  /** REVIEW: Chapa has the money but the bill could not take it, so a person must give it back. */
+  status: text().notNull().default('PENDING'),
+  note: text(),
+  /** Chapa's own number for the payment. */
+  reference: text(),
+  startedBy: text().notNull(),
+  refundedBy: text(),
+  createdAt: created(),
+  checkedAt: moment(),
+  paidAt: moment()
+}, t => [
+  index().on(t.invoiceId), index().on(t.status),
+  // Two open links for one bill could be paid twice.
+  uniqueIndex('chapa_payments_one_open').on(t.invoiceId).where(sql`${t.status} = 'PENDING'`),
+  oneOf('chapa_payments_status_known', t.status, ['PENDING', 'PAID', 'CANCELLED', 'REVIEW', 'REFUNDED'])
 ]);
 
 export const appointments = pgTable('appointments', {

@@ -1,28 +1,23 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.payRadiologyOrder = exports.payLabOrder = exports.processPayment = exports.dispensePrescription = exports.cancelPrescription = exports.createPrescription = exports.previewPrescription = exports.activeMedicines = exports.submitRadiologyReport = exports.acknowledgeCritical = exports.getCriticalResults = exports.getLabReference = exports.submitLabResults = exports.createRadiologyOrder = exports.createLabOrder = exports.getMyChart = exports.getPatientChart = exports.completeTreatment = exports.getPendingTreatments = exports.completeVisit = exports.saveVisitNote = exports.findBy = exports.text = exports.handler = exports.HttpError = void 0;
+exports.payRadiologyOrder = exports.payLabOrder = exports.processPayment = exports.releasePaidServices = exports.dispensePrescription = exports.cancelPrescription = exports.createPrescription = exports.giveFromStock = exports.setMedicinePrice = exports.previewPrescription = exports.activeMedicines = exports.submitRadiologyReport = exports.acknowledgeCritical = exports.getCriticalResults = exports.getLabReference = exports.submitLabResults = exports.createRadiologyOrder = exports.createLabOrder = exports.getMyChart = exports.getPatientChart = exports.completeTreatment = exports.getPendingTreatments = exports.completeVisit = exports.saveVisitNote = exports.findBy = exports.text = exports.handler = exports.HttpError = void 0;
 const hospitalTime_1 = require("../config/hospitalTime");
 const repo_1 = require("../config/repo");
 const prescriptionSafety_1 = require("../services/prescriptionSafety");
 const labReference_1 = require("../services/labReference");
+const chapa_1 = require("../services/chapa");
+const patientDetails_1 = require("../services/patientDetails");
+const sexCheck_1 = require("../services/sexCheck");
+const httpError_1 = require("../config/httpError");
+Object.defineProperty(exports, "HttpError", { enumerable: true, get: function () { return httpError_1.HttpError; } });
 const socketHandler_1 = require("../sockets/socketHandler");
 const apiControllers_1 = require("./apiControllers");
-class HttpError extends Error {
-    status;
-    extra;
-    constructor(status, message, extra = {}) {
-        super(message);
-        this.status = status;
-        this.extra = extra;
-    }
-}
-exports.HttpError = HttpError;
 const handler = (fn) => async (req, res) => {
     try {
         return await fn(req, res);
     }
     catch (err) {
-        if (err instanceof HttpError)
+        if (err instanceof httpError_1.HttpError)
             return res.status(err.status).json({ message: err.message, ...err.extra });
         console.error(`[${req.method} ${req.path}]`, err);
         return res.status(500).json({ message: err.message || 'Server error' });
@@ -34,23 +29,28 @@ exports.text = text;
 const findBy = async (repo, field, id, label) => {
     const doc = await repo.findOne({ any: [{ [field]: id }, { _id: id }] });
     if (!doc)
-        throw new HttpError(404, `${label} not found`);
+        throw new httpError_1.HttpError(404, `${label} not found`);
     return doc;
 };
 exports.findBy = findBy;
+const refuseWrongSex = async (patientId, names) => {
+    const problem = (0, sexCheck_1.wrongSexTests)(names, (await repo_1.repos.patients.findOne({ patientId }))?.gender);
+    if (problem)
+        throw new httpError_1.HttpError(409, problem);
+};
 const getOpenVisit = async (visitId) => {
     const visit = await repo_1.repos.visits.findOne({ visitId });
     if (!visit)
-        throw new HttpError(404, 'Visit not found');
+        throw new httpError_1.HttpError(404, 'Visit not found');
     if (visit.status === 'DISCHARGED')
-        throw new HttpError(409, 'This visit is already finished. Start a new visit first.');
+        throw new httpError_1.HttpError(409, 'This visit is already finished. Start a new visit first.');
     return visit;
 };
 /** Moves an outpatient along the pathway. Ward patients stay ADMITTED and finished visits stay finished. */
 const moveVisit = async (visitId, status, message) => {
     const visit = await repo_1.repos.visits.findOne({ visitId });
     if (visit && !['ADMITTED', 'DISCHARGED'].includes(visit.status)) {
-        await repo_1.repos.visits.updateOne({ visitId }, { status });
+        await repo_1.repos.visits.updateOne({ visitId }, { status, skippedAt: null });
     }
     (0, socketHandler_1.emitEvent)('queue-update', { visitId, status, message });
 };
@@ -120,7 +120,7 @@ exports.completeVisit = (0, exports.handler)(async (req, res) => {
     if (!note?.primaryDiagnosis)
         missing.push('a diagnosis');
     if (missing.length)
-        throw new HttpError(400, `Add ${missing.join(' and ')} before finishing the visit.`);
+        throw new httpError_1.HttpError(400, `Add ${missing.join(' and ')} before finishing the visit.`);
     const [labs, scans, prescriptions] = await Promise.all([
         repo_1.repos.labOrders.find({ visitId, orderStatus: (0, repo_1.not)('COMPLETED') }),
         repo_1.repos.radiologyOrders.find({ visitId, orderStatus: (0, repo_1.not)('COMPLETED') }),
@@ -133,7 +133,7 @@ exports.completeVisit = (0, exports.handler)(async (req, res) => {
         ...openTreatments.map((t) => `treatment "${t.name}"`)
     ];
     if (open.length && !req.body.finishWithOpenOrders) {
-        throw new HttpError(409, `Still open: ${open.join(', ')}.`, { openOrders: open });
+        throw new httpError_1.HttpError(409, `Still open: ${open.join(', ')}.`, { openOrders: open });
     }
     // A date typed into the note becomes a real booking, once.
     if (note.followUpDate) {
@@ -175,9 +175,9 @@ exports.completeTreatment = (0, exports.handler)(async (req, res) => {
     const note = await repo_1.repos.consultations.findOne({ visitId });
     const target = note?.treatments?.find((t) => t.treatmentId === treatmentId);
     if (!target)
-        throw new HttpError(404, 'Treatment not found');
+        throw new httpError_1.HttpError(404, 'Treatment not found');
     if (target.status === 'DONE')
-        throw new HttpError(409, `Already given by ${target.doneBy}.`);
+        throw new httpError_1.HttpError(409, `Already given by ${target.doneBy}.`);
     const treatments = note.treatments.map((t) => t.treatmentId === treatmentId ? { ...t, status: 'DONE', doneBy: req.user.name, doneAt: new Date() } : t);
     const updated = await repo_1.repos.consultations.updateOne({ visitId }, { treatments });
     (0, socketHandler_1.emitEvent)('treatment-update', { visitId }, 'doctor-room');
@@ -189,7 +189,7 @@ exports.completeTreatment = (0, exports.handler)(async (req, res) => {
 exports.getPatientChart = (0, exports.handler)(async (req, res) => {
     const patient = await repo_1.repos.patients.findOne({ patientId: req.params.id });
     if (!patient)
-        throw new HttpError(404, 'Patient not found');
+        throw new httpError_1.HttpError(404, 'Patient not found');
     return res.json(await buildChart(patient));
 });
 const buildChart = async (patient) => {
@@ -204,7 +204,7 @@ const buildChart = async (patient) => {
 exports.getMyChart = (0, exports.handler)(async (req, res) => {
     const patient = await repo_1.repos.patients.findOne({ email: req.user.email });
     if (!patient)
-        throw new HttpError(404, 'No patient file is linked to this account. Ask reception to add your email address to your file.');
+        throw new httpError_1.HttpError(404, 'No patient file is linked to this account. Ask reception to add your email address to your file.');
     const chart = await buildChart(patient);
     // Draft notes and results still in progress are not final, so they are not shown to patients.
     return res.json({
@@ -231,7 +231,8 @@ exports.createLabOrder = (0, exports.handler)(async (req, res) => {
     const visit = await getOpenVisit(visitId);
     const tests = (req.body.tests || []).filter((t) => (0, exports.text)(t?.testName)).map((t) => ({ testName: (0, exports.text)(t.testName), price: Math.max(0, Number(t.price) || 0), status: 'PENDING' }));
     if (!tests.length)
-        throw new HttpError(400, 'Choose at least one test.');
+        throw new httpError_1.HttpError(400, 'Choose at least one test.');
+    await refuseWrongSex(visit.patientId, tests.map((t) => t.testName));
     const totalPrice = tests.reduce((sum, t) => sum + t.price, 0);
     const order = await (0, repo_1.createNumbered)(repo_1.repos.labOrders, 'orderId', 'LAB', 322, {
         visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user.id, doctorName: req.user.name,
@@ -248,7 +249,8 @@ exports.createRadiologyOrder = (0, exports.handler)(async (req, res) => {
     const { visitId, modality, bodyPart, indication } = req.body;
     const visit = await getOpenVisit(visitId);
     if (!(0, exports.text)(modality) || !(0, exports.text)(bodyPart))
-        throw new HttpError(400, 'Choose the scan type and body area.');
+        throw new httpError_1.HttpError(400, 'Choose the scan type and body area.');
+    await refuseWrongSex(visit.patientId, [(0, exports.text)(bodyPart)]);
     const price = Math.max(0, Number(req.body.price) || 0);
     const order = await (0, repo_1.createNumbered)(repo_1.repos.radiologyOrders, 'orderId', 'RAD', 110, {
         visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user.id, doctorName: req.user.name,
@@ -264,20 +266,29 @@ exports.createRadiologyOrder = (0, exports.handler)(async (req, res) => {
 exports.submitLabResults = (0, exports.handler)(async (req, res) => {
     const order = await (0, exports.findBy)(repo_1.repos.labOrders, 'orderId', req.params.id, 'Lab order');
     if (order.paymentStatus === 'UNPAID')
-        throw new HttpError(402, 'The lab fee has not been paid yet.');
+        throw new httpError_1.HttpError(402, 'The lab fee has not been paid yet.');
     if (order.orderStatus === 'COMPLETED')
-        throw new HttpError(409, 'These results were already sent.');
+        throw new httpError_1.HttpError(409, 'These results were already sent.');
     const results = req.body.tests || [];
     const patient = await repo_1.repos.patients.findOne({ patientId: order.patientId });
     const critical = [];
+    const wrong = [];
     const tests = order.tests.map((t) => {
         const r = results.find(x => x.testName === t.testName) || {};
         const reference = (0, labReference_1.analytesFor)(t.testName);
         // Flags come from the numbers, not from the browser. The lab's own range is used when it was changed.
-        const analytes = (Array.isArray(r.analytes) ? r.analytes : []).filter((a) => (0, exports.text)(a?.value)).map((a) => {
+        const typed = (Array.isArray(r.analytes) ? r.analytes : []).filter((a) => (0, exports.text)(a?.value));
+        const asked = (0, labReference_1.askedFor)(reference, name => (0, exports.text)(typed.find((a) => a.name === name)?.value));
+        const sent = typed.filter((a) => asked.some(x => x.name === a.name) || !reference.some(x => x.name === a.name));
+        if (sent.length)
+            asked.filter(x => x.required && !sent.some((a) => a.name === x.name)).forEach(x => wrong.push(`${t.testName}: ${x.name}`));
+        const analytes = sent.map((a) => {
             const known = reference.find(x => x.name === a.name);
-            const range = (0, exports.text)(a.range), value = (0, exports.text)(a.value);
-            const flag = (0, labReference_1.flagFor)(value, range, known);
+            const value = (0, exports.text)(a.value);
+            if (known?.choices && !known.choices.includes(value))
+                wrong.push(`${t.testName}: ${known.name}`);
+            const range = known && (known.choices || known.words || !known.range) ? known.range : (0, exports.text)(a.range);
+            const flag = (0, labReference_1.readingFor)(value, range, known);
             const unit = known?.unit ?? (0, exports.text)(a.unit);
             if (flag.startsWith('Critical'))
                 critical.push(`${a.name} ${value} ${unit}`.trim());
@@ -285,10 +296,15 @@ exports.submitLabResults = (0, exports.handler)(async (req, res) => {
         });
         if (analytes.length) {
             const flags = analytes.map((a) => a.flag);
-            const worst = flags.find((f) => f.startsWith('Critical')) || flags.find((f) => f === 'High' || f === 'Low') || (flags.every(Boolean) ? 'Normal' : '');
-            return { testName: t.testName, price: t.price, status: 'COMPLETED', analytes, flag: worst, resultValue: analytes.map((a) => `${a.name} ${a.value}${a.unit ? ` ${a.unit}` : ''}`).join(', '), referenceRange: '', unit: '' };
+            const fine = (f) => f === 'Normal' || f === 'Negative';
+            // Words and answers without a normal one, such as a blood group, cannot make a test normal or abnormal.
+            const read = analytes.filter((a) => a.flag || !reference.some(x => x.name === a.name && (x.choices || x.words))).map((a) => a.flag);
+            const worst = flags.find((f) => f.startsWith('Critical')) || flags.find((f) => f && !fine(f))
+                || (!read.length || !read.every(Boolean) ? '' : read.every((f) => f === 'Negative') ? 'Negative' : 'Normal');
+            return { testName: t.testName, price: t.price, status: 'COMPLETED', analytes, flag: worst, resultValue: analytes.map((a) => `${a.name === 'Result' ? '' : `${a.name} `}${a.value}${a.unit ? ` ${a.unit}` : ''}`).join(', '), referenceRange: '', unit: '' };
         }
-        const value = (0, exports.text)(r.resultValue), range = (0, exports.text)(r.referenceRange ?? t.referenceRange);
+        // A test with a list of answers is never saved as free text.
+        const value = reference.some(x => x.choices) ? '' : (0, exports.text)(r.resultValue), range = (0, exports.text)(r.referenceRange ?? t.referenceRange);
         // A single number is only checked against critical limits when the test measures one thing.
         const flag = (0, labReference_1.flagFor)(value, range, reference.length === 1 ? reference[0] : {}) || (0, exports.text)(r.flag);
         if (flag.startsWith('Critical'))
@@ -297,7 +313,16 @@ exports.submitLabResults = (0, exports.handler)(async (req, res) => {
     });
     const empty = tests.filter((t) => !t.resultValue).map((t) => t.testName);
     if (empty.length)
-        throw new HttpError(400, `Enter a result for: ${empty.join(', ')}.`);
+        throw new httpError_1.HttpError(400, `Enter a result for: ${empty.join(', ')}.`);
+    if (wrong.length)
+        throw new httpError_1.HttpError(400, `Choose an answer for: ${wrong.join(', ')}.`);
+    for (const t of tests.filter((x) => /blood group/i.test(x.testName) && x.analytes?.length)) {
+        const warning = patient && await (0, patientDetails_1.confirmBloodGroup)(req, patient, t.analytes[0].value);
+        if (!warning)
+            continue;
+        t.flag = t.analytes[0].flag = 'Does not match';
+        critical.push(warning);
+    }
     const updated = await repo_1.repos.labOrders.updateOne({ orderId: order.orderId }, {
         tests, critical, orderStatus: 'COMPLETED', labTechnicianName: req.user.name, completedAt: new Date(), ...((0, exports.text)(req.body.comments) ? { comments: (0, exports.text)(req.body.comments) } : {})
     });
@@ -324,7 +349,7 @@ exports.getCriticalResults = (0, exports.handler)(async (req, res) => {
 exports.acknowledgeCritical = (0, exports.handler)(async (req, res) => {
     const order = await (0, exports.findBy)(repo_1.repos.labOrders, 'orderId', req.params.id, 'Lab order');
     if (!order.critical?.length)
-        throw new HttpError(400, 'This result has no critical value.');
+        throw new httpError_1.HttpError(400, 'This result has no critical value.');
     if (order.acknowledgedAt)
         return res.json(order);
     const updated = await repo_1.repos.labOrders.updateOne({ orderId: order.orderId }, { acknowledgedBy: req.user.name, acknowledgedAt: new Date() });
@@ -335,11 +360,11 @@ exports.acknowledgeCritical = (0, exports.handler)(async (req, res) => {
 exports.submitRadiologyReport = (0, exports.handler)(async (req, res) => {
     const order = await (0, exports.findBy)(repo_1.repos.radiologyOrders, 'orderId', req.params.id, 'Radiology order');
     if (order.paymentStatus === 'UNPAID')
-        throw new HttpError(402, 'The scan fee has not been paid yet.');
+        throw new httpError_1.HttpError(402, 'The scan fee has not been paid yet.');
     const findings = (0, exports.text)(req.body.findings);
     const impression = (0, exports.text)(req.body.impression);
     if (!findings || !impression)
-        throw new HttpError(400, 'Write both the findings and the impression.');
+        throw new httpError_1.HttpError(400, 'Write both the findings and the impression.');
     const updated = await repo_1.repos.radiologyOrders.updateOne({ orderId: order.orderId }, {
         findings, impression, ...((0, exports.text)(req.body.imageUrl) ? { imageUrl: (0, exports.text)(req.body.imageUrl) } : {}),
         orderStatus: 'COMPLETED', radiologistName: req.user.name, completedAt: new Date()
@@ -356,19 +381,20 @@ const findMedicine = (medicines, name) => {
     const wanted = name.trim().toLowerCase();
     return medicines.find(m => m.name.trim().toLowerCase() === wanted);
 };
-/** Medicines from earlier prescriptions whose course has not ended yet. */
+/** Medicines from earlier prescriptions whose course has not ended yet, and the ones the patient always takes. */
 const activeMedicines = async (patientId) => {
     const previous = await repo_1.repos.prescriptions.find({ patientId, status: (0, repo_1.not)('CANCELLED') });
     const names = previous.flatMap(rx => (rx.items || [])
         .filter((i) => new Date(rx.createdAt).getTime() + (Number(i.durationDays) || 0) * 86400000 > Date.now())
         .map((i) => i.medicineName));
-    return [...new Set(names)];
+    const always = (await repo_1.repos.patients.findOne({ patientId }))?.longTermMedicines || [];
+    return [...new Set([...names, ...always])];
 };
 exports.activeMedicines = activeMedicines;
 const reviewItems = async (patientId, rawItems) => {
     const patient = await repo_1.repos.patients.findOne({ patientId });
     if (!patient)
-        throw new HttpError(404, 'Patient not found');
+        throw new httpError_1.HttpError(404, 'Patient not found');
     const medicines = await repo_1.repos.medicines.find();
     const items = (rawItems || []).filter(i => (0, exports.text)(i?.medicineName)).map(i => {
         const quantity = Math.max(0, Math.ceil(Number(i.quantity) || 0));
@@ -389,31 +415,95 @@ exports.previewPrescription = (0, exports.handler)(async (req, res) => {
     const { items, alerts, activeMedicines: active } = await reviewItems(req.body.patientId, req.body.items);
     return res.json({ items, alerts, activeMedicines: active });
 });
+const fromStock = (i) => i.fulfilment !== 'EXTERNAL';
+/** Medicines that the pharmacy gives but that have no price. They cannot be billed, so they cannot be given either. */
+const unpriced = (items) => items.filter(i => fromStock(i) && !(i.unitPrice > 0)).map(i => i.medicineName);
+const medicineBill = (items) => {
+    const lines = items.filter(fromStock).map(i => ({
+        description: `Medicine: ${i.medicineName}`, category: 'Pharmacy', quantity: i.quantity, unitPrice: i.unitPrice, totalPrice: Number((i.quantity * i.unitPrice).toFixed(2))
+    }));
+    // Only a prescription that is bought outside has nothing to pay here.
+    return { lines, totalPrice: Number(lines.reduce((sum, l) => sum + l.totalPrice, 0).toFixed(2)), paymentStatus: lines.length ? 'UNPAID' : 'EXEMPT' };
+};
+/** Changes what the pharmacy gives and keeps the bill in step. Not possible once the patient has started to pay. */
+const billAgain = async (rx, items) => {
+    const { lines, totalPrice, paymentStatus } = medicineBill(items);
+    const invoice = await repo_1.repos.invoices.findOne({ orderId: rx.prescriptionId, paymentStatus: (0, repo_1.not)('CANCELLED') });
+    if (rx.paymentStatus === 'PAID' || invoice?.paidAmount > 0)
+        throw new httpError_1.HttpError(409, 'The patient has already paid for this prescription. Ask the doctor for a new one.');
+    if (invoice) {
+        await stopChapaLink(invoice.invoiceId);
+        // The bill changes first, so a payment of the old amount is refused from here on.
+        const changed = await repo_1.repos.invoices.updateOne({ invoiceId: invoice.invoiceId, paidAmount: 0 }, { items: lines, subtotal: totalPrice, patientAmount: totalPrice });
+        if (!changed)
+            throw new httpError_1.HttpError(409, 'The patient is paying this bill now. Open the prescription again.');
+    }
+    const saved = await repo_1.repos.prescriptions.updateOne({ prescriptionId: rx.prescriptionId, status: 'PENDING', paymentStatus: (0, repo_1.not)('PAID') }, { items, totalPrice, paymentStatus });
+    if (!saved)
+        throw new httpError_1.HttpError(409, 'This prescription has just changed. Open it again.');
+    if (!invoice && !unpriced(items).length)
+        await createOrderInvoice({ ...rx, orderId: rx.prescriptionId }, lines);
+    (0, socketHandler_1.emitEvent)('queue-update', { visitId: rx.visitId, message: `The bill for ${rx.prescriptionId} is ${totalPrice} ETB` });
+    return saved;
+};
+/** The pharmacy or an administrator sets the price. Prescriptions that waited for it get their bill now; others keep the price they had. */
+exports.setMedicinePrice = (0, exports.handler)(async (req, res) => {
+    const medicine = await (0, exports.findBy)(repo_1.repos.medicines, 'name', req.params.id, 'Medicine');
+    const sellingPrice = Math.round(Number(req.body.sellingPrice) * 100) / 100;
+    if (!(sellingPrice > 0))
+        throw new httpError_1.HttpError(400, 'Enter a price above 0 ETB.');
+    const updated = await repo_1.repos.medicines.updateOne({ _id: medicine._id }, { sellingPrice });
+    await (0, apiControllers_1.recordAudit)(req, 'CHANGE_MEDICINE_PRICE', `${medicine.name}: ${medicine.sellingPrice} → ${sellingPrice} ETB`);
+    for (const rx of await repo_1.repos.prescriptions.find({ status: 'PENDING', paymentStatus: (0, repo_1.not)('PAID') })) {
+        const waits = (i) => fromStock(i) && !(i.unitPrice > 0) && findMedicine([updated], i.medicineName);
+        if (rx.items.some(waits))
+            await billAgain(rx, rx.items.map((i) => (waits(i) ? { ...i, unitPrice: sellingPrice } : i)));
+    }
+    return res.json(updated);
+});
+/** Medicines that were to be bought outside, but are in our stock now, are given and billed here. */
+exports.giveFromStock = (0, exports.handler)(async (req, res) => {
+    const rx = await (0, exports.findBy)(repo_1.repos.prescriptions, 'prescriptionId', req.params.id, 'Prescription');
+    if (rx.status !== 'PENDING')
+        throw new httpError_1.HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
+    const medicines = await repo_1.repos.medicines.find();
+    const moved = [];
+    const items = rx.items.map((i) => {
+        const stock = fromStock(i) ? undefined : findMedicine(medicines, i.medicineName);
+        if (!stock || stock.stockQuantity < i.quantity || !(stock.sellingPrice > 0))
+            return i;
+        moved.push(i.medicineName);
+        return { ...i, fulfilment: 'HOSPITAL', unitPrice: stock.sellingPrice };
+    });
+    if (!moved.length)
+        throw new httpError_1.HttpError(409, 'These medicines are not in stock. Add them to the stock list with a price first.');
+    const saved = await billAgain(rx, items);
+    await (0, apiControllers_1.recordAudit)(req, 'GIVE_FROM_STOCK', `${rx.prescriptionId}: ${moved.join(', ')} from our stock, bill ${saved.totalPrice} ETB`, rx.patientId);
+    return res.json(saved);
+});
 exports.createPrescription = (0, exports.handler)(async (req, res) => {
     const visit = await getOpenVisit(req.body.visitId);
     const { items, alerts } = await reviewItems(visit.patientId, req.body.items);
     if (!items.length)
-        throw new HttpError(400, 'Add at least one medicine.');
+        throw new httpError_1.HttpError(400, 'Add at least one medicine.');
     for (const item of items) {
         const missing = [!item.dose && 'dose', !item.route && 'route', !item.frequency && 'frequency', !item.durationDays && 'duration', !item.quantity && 'quantity'].filter(Boolean);
         if (missing.length)
-            throw new HttpError(400, `${item.medicineName}: add ${missing.join(', ')}.`);
+            throw new httpError_1.HttpError(400, `${item.medicineName}: add ${missing.join(', ')}.`);
     }
     const overrideReason = (0, exports.text)(req.body.overrideReason);
     if (alerts.some(a => a.severity === 'high') && overrideReason.length < 5) {
-        throw new HttpError(422, 'Change the prescription or write why it is safe to continue.', { alerts });
+        throw new httpError_1.HttpError(422, 'Change the prescription or write why it is safe to continue.', { alerts });
     }
-    const billable = items.filter(i => i.fulfilment === 'HOSPITAL');
-    const totalPrice = billable.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+    const { lines, totalPrice, paymentStatus } = medicineBill(items);
     const note = await repo_1.repos.consultations.findOne({ visitId: visit.visitId });
     const prescription = await (0, repo_1.createNumbered)(repo_1.repos.prescriptions, 'prescriptionId', 'RX', 822, {
         visitId: visit.visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user.id, doctorName: req.user.name,
-        items: items.map(({ inStock, ...item }) => item), totalPrice, status: 'PENDING', paymentStatus: totalPrice ? 'UNPAID' : 'EXEMPT',
+        items: items.map(({ inStock, ...item }) => item), totalPrice, status: 'PENDING', paymentStatus,
         diagnosis: note?.primaryDiagnosis || '', notesToPharmacist: (0, exports.text)(req.body.notesToPharmacist), safetyAlerts: alerts, overrideReason, createdAt: new Date()
     });
-    await createOrderInvoice({ ...prescription, orderId: prescription.prescriptionId }, billable.map(i => ({
-        description: `Medicine: ${i.medicineName}`, category: 'Pharmacy', quantity: i.quantity, unitPrice: i.unitPrice, totalPrice: i.quantity * i.unitPrice
-    })));
+    if (!unpriced(items).length)
+        await createOrderInvoice({ ...prescription, orderId: prescription.prescriptionId }, lines);
     (0, socketHandler_1.emitEvent)('pharmacy-rx-new', { prescription }, 'pharmacy-room');
     (0, socketHandler_1.emitEvent)('queue-update', { visitId: visit.visitId, status: visit.status, message: `Prescription ${prescription.prescriptionId} written for ${visit.patientName}` });
     await (0, apiControllers_1.recordAudit)(req, 'CREATE_PRESCRIPTION', `Prescribed ${prescription.prescriptionId} for ${visit.patientName} (${items.length} medicines)${overrideReason ? `. Safety alert overridden: ${overrideReason}` : ''}`, visit.patientId);
@@ -422,13 +512,15 @@ exports.createPrescription = (0, exports.handler)(async (req, res) => {
 exports.cancelPrescription = (0, exports.handler)(async (req, res) => {
     const rx = await (0, exports.findBy)(repo_1.repos.prescriptions, 'prescriptionId', req.params.id, 'Prescription');
     if (rx.status !== 'PENDING')
-        throw new HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
+        throw new httpError_1.HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
     const invoice = await repo_1.repos.invoices.findOne({ orderId: rx.prescriptionId });
     if (rx.paymentStatus === 'PAID' || (invoice?.paidAmount || 0) > 0)
-        throw new HttpError(409, 'The patient has already paid. Ask the cashier to refund it first.');
+        throw new httpError_1.HttpError(409, 'The patient has already paid. Ask the cashier to refund it first.');
     const reason = (0, exports.text)(req.body.reason);
     if (!reason)
-        throw new HttpError(400, 'Write a reason for cancelling.');
+        throw new httpError_1.HttpError(400, 'Write a reason for cancelling.');
+    if (invoice)
+        await stopChapaLink(invoice.invoiceId);
     const updated = await repo_1.repos.prescriptions.updateOne({ prescriptionId: rx.prescriptionId }, { status: 'CANCELLED', cancelReason: reason });
     if (invoice)
         await repo_1.repos.invoices.updateOne({ invoiceId: invoice.invoiceId }, { paymentStatus: 'CANCELLED' });
@@ -441,14 +533,17 @@ const takeStock = async (medicine, quantity) => !!(await repo_1.repos.medicines.
 exports.dispensePrescription = (0, exports.handler)(async (req, res) => {
     const rx = await (0, exports.findBy)(repo_1.repos.prescriptions, 'prescriptionId', req.params.id, 'Prescription');
     if (rx.status !== 'PENDING')
-        throw new HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
+        throw new httpError_1.HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
+    const noPrice = unpriced(rx.items);
+    if (noPrice.length)
+        throw new httpError_1.HttpError(409, `Set a price first: ${noPrice.join(', ')}.`);
     if (rx.paymentStatus === 'UNPAID')
-        throw new HttpError(402, 'The medicine bill has not been paid yet.');
+        throw new httpError_1.HttpError(402, 'The medicine bill has not been paid yet.');
     const medicines = await repo_1.repos.medicines.find();
     const needed = rx.items.filter((i) => i.fulfilment !== 'EXTERNAL').map((i) => ({ ...i, stock: findMedicine(medicines, i.medicineName) }));
     const short = needed.filter((i) => !i.stock || i.stock.stockQuantity < i.quantity).map((i) => i.medicineName);
     if (short.length)
-        throw new HttpError(409, `Not enough stock: ${short.join(', ')}. Restock, then dispense.`);
+        throw new httpError_1.HttpError(409, `Not enough stock: ${short.join(', ')}. Restock, then dispense.`);
     const taken = [];
     for (const item of needed) {
         if (await takeStock(item.stock, item.quantity)) {
@@ -458,7 +553,7 @@ exports.dispensePrescription = (0, exports.handler)(async (req, res) => {
         // Someone else took the last units a moment ago: put back what we took.
         for (const back of taken)
             await takeStock(back.stock, -back.quantity);
-        throw new HttpError(409, `${item.medicineName} has just run out. Restock, then dispense.`);
+        throw new httpError_1.HttpError(409, `${item.medicineName} has just run out. Restock, then dispense.`);
     }
     const updated = await repo_1.repos.prescriptions.updateOne({ prescriptionId: rx.prescriptionId }, {
         items: rx.items.map((i) => ({ ...i, dispensed: i.fulfilment !== 'EXTERNAL' })),
@@ -514,22 +609,32 @@ const releasePaidServices = async (invoice) => {
     }
     (0, socketHandler_1.emitEvent)('queue-update', { visitId, message: `Bill ${invoice.invoiceId} paid for ${patientName}` });
 };
+exports.releasePaidServices = releasePaidServices;
+/** Before a bill is paid another way or cancelled, so the patient does not pay for it a second time on the phone. */
+const stopChapaLink = async (invoiceId) => {
+    if (await (0, chapa_1.closeChapaLink)(invoiceId) === 'PAID')
+        throw new httpError_1.HttpError(409, 'The patient has just paid with Chapa. Open the bill again in a minute.');
+};
 const takePayment = async (req, invoice, amount, paymentMethod) => {
     if (['PAID', 'CANCELLED'].includes(invoice.paymentStatus))
-        throw new HttpError(409, `This bill is already ${invoice.paymentStatus.toLowerCase()}.`);
+        throw new httpError_1.HttpError(409, `This bill is already ${invoice.paymentStatus.toLowerCase()}.`);
     const balance = Number((invoice.patientAmount - (invoice.paidAmount || 0)).toFixed(2));
     if (!Number.isFinite(amount) || amount <= 0)
-        throw new HttpError(400, 'Enter the amount received.');
+        throw new httpError_1.HttpError(400, 'Enter the amount received.');
     if (amount > balance)
-        throw new HttpError(400, `The amount is more than the ${balance} ETB still owed.`);
+        throw new httpError_1.HttpError(400, `The amount is more than the ${balance} ETB still owed.`);
+    await stopChapaLink(invoice.invoiceId);
     const paidAmount = Number(((invoice.paidAmount || 0) + amount).toFixed(2));
     const isPaid = paidAmount >= invoice.patientAmount;
-    const updated = await repo_1.repos.invoices.updateOne({ invoiceId: invoice.invoiceId }, {
+    // Saved only if nobody else took a payment meanwhile, or that payment would be lost.
+    const updated = await repo_1.repos.invoices.updateOne({ invoiceId: invoice.invoiceId, paidAmount: invoice.paidAmount || 0, paymentStatus: invoice.paymentStatus }, {
         paidAmount, paymentMethod: paymentMethod || 'Cash', cashierName: req.user.name, paidAt: new Date(),
         paymentStatus: isPaid ? 'PAID' : 'PARTIAL', ...(isPaid ? { receiptId: invoice.invoiceId.replace('INV-', 'REC-') } : {})
     });
+    if (!updated)
+        throw new httpError_1.HttpError(409, 'Another payment was just taken for this bill. Open it again.');
     if (isPaid)
-        await releasePaidServices(updated);
+        await (0, exports.releasePaidServices)(updated);
     await (0, apiControllers_1.recordAudit)(req, 'PROCESS_PAYMENT', `Received ${amount} ETB via ${paymentMethod || 'Cash'} for ${invoice.invoiceId}`, invoice.patientId);
     return updated;
 };
@@ -542,7 +647,7 @@ exports.processPayment = (0, exports.handler)(async (req, res) => {
         const patientId = id.replace('INV-', '');
         const patient = await repo_1.repos.patients.findOne({ patientId });
         if (!patient)
-            throw new HttpError(404, 'Bill not found');
+            throw new httpError_1.HttpError(404, 'Bill not found');
         invoice = (await repo_1.repos.invoices.find({ patientId, paymentStatus: (0, repo_1.oneOf)(['UNPAID', 'PARTIAL']) })).find(i => hasCategory(i, 'Registration'))
             || await (0, repo_1.createNumbered)(repo_1.repos.invoices, 'invoiceId', 'INV', 982, {
                 patientId, patientName: patient.fullName, subtotal: 100, insuranceCoveragePercent: 0, insuranceAmount: 0, patientAmount: 100, paidAmount: 0, paymentStatus: 'UNPAID',
@@ -557,7 +662,7 @@ const payOrder = (repo, category, label) => (0, exports.handler)(async (req, res
     const invoice = await repo_1.repos.invoices.findOne({ orderId: order.orderId, ...open })
         || (await repo_1.repos.invoices.find({ visitId: order.visitId, ...open })).find(i => !i.orderId && hasCategory(i, category));
     if (!invoice)
-        throw new HttpError(404, 'No open bill was found for this order.');
+        throw new httpError_1.HttpError(404, 'No open bill was found for this order.');
     await takePayment(req, invoice, invoice.patientAmount - (invoice.paidAmount || 0), req.body.paymentMethod);
     return res.json(await repo.findOne({ orderId: order.orderId }));
 });

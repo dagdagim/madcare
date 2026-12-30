@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Printer, Search } from 'lucide-react';
-import { getInvoicesApi } from '../services/api';
-import { Invoice } from '../types';
+import { getChapaApi, getInvoicesApi } from '../services/api';
+import { IChapa, Invoice } from '../types';
 import { useSocket } from '../context/SocketContext';
 import { Bars, DataTable, Figures } from '../components/DataTable';
 import { balanceOf, PaymentDialog, Receipt } from '../components/PaymentDialog';
@@ -11,11 +11,12 @@ import { ListDetail } from '../components/ListDetail';
 import { dateAndTime, hospitalDate } from '../clinical/hospitalDay';
 import { errorText } from '../utils/notify';
 import { CloseDrawer, DayTotals } from './billing/CloseDrawer';
+import { ChapaReview } from './billing/ChapaReview';
 
 type Range = 'today' | 'day' | 'all';
 type Show = 'open' | 'paid' | 'all';
 const DEPARTMENTS: Record<string, string> = { Registration: 'Registration', Consultation: 'Consultation', Laboratory: 'Laboratory', Radiology: 'Radiology', Pharmacy: 'Pharmacy', Admission: 'Wards', Inpatient: 'Wards' };
-const METHODS: Record<string, string> = { Cash: 'Cash', Telebirr: 'Telebirr and mobile', 'Mobile Payment': 'Telebirr and mobile', CBE: 'Bank transfer', Awash: 'Bank transfer', 'Bank Transfer': 'Bank transfer', Card: 'Card', Insurance: 'Insurance' };
+const METHODS: Record<string, string> = { Cash: 'Cash', Telebirr: 'Telebirr and mobile', 'Mobile Payment': 'Telebirr and mobile', CBE: 'Bank transfer', Awash: 'Bank transfer', 'Bank Transfer': 'Bank transfer', Card: 'Card', Chapa: 'Chapa', Insurance: 'Insurance' };
 const isOpen = (i: Invoice) => i.paymentStatus === 'UNPAID' || i.paymentStatus === 'PARTIAL';
 
 export const BillingPage: React.FC = () => {
@@ -31,11 +32,13 @@ export const BillingPage: React.FC = () => {
   const [selectedId, setSelectedId] = useState('');
   const [paying, setPaying] = useState(false);
   const [receipt, setReceipt] = useState<Invoice | null>(null);
+  const [chapa, setChapa] = useState<IChapa | null>(null);
 
   const load = useCallback(async () => {
     try {
       setInvoices((await getInvoicesApi()).data);
       setError('');
+      getChapaApi().then(r => setChapa(r.data), () => undefined);
     } catch (err) {
       setError(errorText(err, 'The bills could not be loaded.'));
     }
@@ -71,6 +74,7 @@ export const BillingPage: React.FC = () => {
   const listed = all.filter(i => (show === 'open' ? isOpen(i) : (on(i.createdAt) || on(i.paidAt)) && (show === 'all' || i.paymentStatus === 'PAID'))
     && (!q || [i.patientName, i.invoiceId, i.receiptId, i.visitId, i.patientId].some(x => x?.toLowerCase().includes(q))));
   const bill = listed.find(i => i.invoiceId === selectedId) || listed[0];
+  const asked = chapa?.waiting.find(w => w.invoiceId === bill?.invoiceId);
   const bars = (rows: Record<string, number>) => Object.entries(rows).sort((a, b) => b[1] - a[1]).map(([name, value]) => ({ name, value, shown: `${Math.round(value).toLocaleString()} ETB` }));
   const period = range === 'all' ? 'All days' : day === today ? 'Today' : new Date(`${day}T12:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'long' });
 
@@ -84,6 +88,7 @@ export const BillingPage: React.FC = () => {
         </div>
       </div>
       {error && <p role="alert" className="card p-4 text-sm text-rose-800">{error} <button className="underline font-semibold" onClick={load}>Try again</button></p>}
+      {!!chapa?.review.length && <ChapaReview list={chapa.review} onDone={load} />}
       {!invoices ? !error && <Loading figures rows={5} label="Loading the bills" /> : <>
         <Figures label={`Totals, ${period}`} items={[
           { name: `Money received, ${period.toLowerCase()}`, value: Math.round(totals.collected).toLocaleString(), unit: 'ETB', note: `${totals.paidBills} bills` },
@@ -121,6 +126,7 @@ export const BillingPage: React.FC = () => {
                   {bill.paidAmount > 0 && <div className="flex justify-between"><dt>Paid{bill.paymentMethod ? ` with ${bill.paymentMethod}` : ''}</dt><dd className="tabular">{bill.paidAmount.toLocaleString()} ETB</dd></div>}
                   {isOpen(bill) && <div className="flex justify-between text-lg font-bold pt-1"><dt>Still owed</dt><dd className="tabular">{balanceOf(bill).toLocaleString()} ETB</dd></div>}
                 </dl>
+                {isOpen(bill) && asked && <p className="px-4 md:px-5 pb-3 text-sm text-right">Waiting for {asked.amount.toLocaleString()} ETB with Chapa.</p>}
                 <div className="px-4 md:px-5 pb-5 flex flex-wrap items-center justify-end gap-2">
                   {bill.paymentStatus === 'CANCELLED' && <p className="text-sm text-muted-navy">This bill was cancelled.</p>}
                   {bill.paidAmount > 0 && <button className="btn btn-quiet" onClick={() => setReceipt(bill)}><Printer className="w-4 h-4" />Receipt</button>}
@@ -132,7 +138,7 @@ export const BillingPage: React.FC = () => {
           <div className="grid lg:grid-cols-2 gap-5 items-start"><Bars title="Money received by department" note={period} rows={bars(totals.byDepartment)} empty="No money was received." /><Bars title="Money received by payment type" note={period} rows={bars(totals.byMethod)} empty="No money was received." /></div>
         </>}
       </>}
-      {paying && bill && <PaymentDialog invoice={bill} onClose={() => setPaying(false)} onPaid={i => { setPaying(false); setReceipt(i); load(); }} />}
+      {paying && bill && <PaymentDialog invoice={bill} onClose={() => { setPaying(false); load(); }} onPaid={i => { setPaying(false); setReceipt(i); load(); }} />}
       {receipt && <Receipt invoice={receipt} onClose={() => setReceipt(null)} />}
     </div>
   );

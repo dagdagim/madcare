@@ -3,11 +3,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import { readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { call, item, newVisit, ok } from './helpers.mjs';
 
 const require = createRequire(import.meta.url);
-const { flagFor, readNumber } = require('../dist/services/labReference.js');
+const { analytesFor, flagFor, readNumber, readRange } = require('../dist/services/labReference.js');
 const { dueTimes } = require('../dist/services/wardSchedule.js');
 const HOUR = 3600000;
 const localDay = (shift = 0) => new Date(Date.now() + 3 * HOUR + shift * 24 * HOUR).toISOString().slice(0, 10);
@@ -185,4 +186,66 @@ test('a patient gets the number by SMS once, and never a guessed blood group', {
   assert.equal((await call('receptionist', 'POST', '/patients/MC-0000-000000/number/sms')).status, 404);
   for (const role of ['patient', 'lab']) assert.equal((await call(role, 'POST', `/patients/${p.patientId}/number/sms`)).status, 403);
   assert.equal(received.length, 2);
+});
+
+const catalogue = [...readFileSync(new URL('../../client/src/clinical/catalog.ts', import.meta.url), 'utf8').matchAll(/testName: '([^']+)', price/g)].map(m => m[1]);
+const oneTest = async (testName, analytes, extra = {}) => {
+  const v = await newVisit();
+  const o = ok(await call('doctor', 'POST', '/laboratory/orders', { ...v, tests: [{ testName, price: 0 }] }), 201);
+  const send = parts => call('lab', 'PUT', `/laboratory/orders/${o.orderId}/results`, { tests: [{ testName, analytes: Object.entries(parts).map(([name, value]) => {
+    const part = analytesFor(testName).find(p => p.name === name);
+    return { name, value, range: part?.choices ? 'made up' : part?.range, flag: 'made up' };
+  }), ...extra }] });
+  return { ...(await send(analytes)), send };
+};
+const only = r => ok(r).tests[0];
+
+test('every test a doctor can order has a form that fits it', () => {
+  assert.ok(catalogue.length > 30);
+  for (const name of catalogue) {
+    const parts = analytesFor(name);
+    assert.ok(parts.length, `${name} is still free text`);
+    for (const p of parts) {
+      if (p.choices) {
+        assert.equal(p.unit, '', `${name}: ${p.name} has a unit`);
+        assert.equal(new Set(p.choices).size, p.choices.length);
+        if (p.range) assert.ok((p.normal || [p.range]).every(c => p.choices.includes(c)), `${name}: ${p.name}`);
+      } else if (!p.words && !p.when) assert.ok(readRange(p.range), `${name}: ${p.name} has no normal range`);
+      if (p.when) assert.ok(parts.find(x => x.name === p.when.name).choices.includes(p.when.is), `${name}: ${p.name}`);
+    }
+  }
+});
+
+test('malaria: negative is expected, and positive asks for the species', async () => {
+  const film = 'Blood Film for Malaria (Microscopy)';
+  const no = only(await oneTest(film, { Result: 'Negative', Species: 'P. vivax' }));
+  assert.deepEqual([no.flag, no.resultValue, no.analytes.length, no.analytes[0].range, no.unit], ['Negative', 'Negative', 1, 'Negative', ''], 'a species does not belong to a negative film');
+  const yes = await oneTest(film, { Result: 'Positive' });
+  assert.equal(yes.status, 400);
+  assert.match(yes.data.message, /Species/);
+  assert.equal((await yes.send({ Result: 'Positive', Species: 'P. something' })).status, 400);
+  const done = only(await yes.send({ Result: 'Positive', Species: 'P. falciparum', 'Parasite density': '12,000' }));
+  assert.equal(done.flag, 'Positive');
+  assert.equal(done.resultValue, 'Positive, Species P. falciparum, Parasite density 12,000 per µL');
+});
+
+test('a blood group is one of eight, with no unit, range or reading', async () => {
+  const bad = await oneTest('Blood Group & Rh Factor', { Result: 'C+' });
+  assert.equal(bad.status, 400);
+  assert.deepEqual(only(await bad.send({ Result: 'O-' })).analytes, [{ name: 'Result', value: 'O-', unit: '', range: '', flag: '' }]);
+  assert.equal((await oneTest('Blood Group & Rh Factor', {}, { resultValue: 'O positive', flag: 'Normal' })).status, 400, 'free text is not accepted');
+});
+
+test('answers that are not expected are marked for the doctor', async () => {
+  const cases = [
+    ['HIV 1/2 Antibody Rapid Screen', { Result: 'Reactive' }, 'Reactive'], ['HIV 1/2 Antibody Rapid Screen', { Result: 'Non-reactive' }, 'Negative'],
+    ['Sputum AFB for Tuberculosis', { Result: '1+' }, 'Positive'], ['Sputum AFB for Tuberculosis', { Result: 'No AFB seen' }, 'Normal'],
+    ['Widal Agglutination Test (Typhoid)', { 'S. typhi O': '1:40', 'S. typhi H': '1:80' }, 'Normal'], ['Widal Agglutination Test (Typhoid)', { 'S. typhi O': '1:160', 'S. typhi H': '1:80' }, 'High'],
+    ['Routine Urinalysis (Microscopy & Dipstick)', { Colour: 'Yellow', pH: '6', Nitrite: 'Positive', 'Epithelial cells': 'Many' }, 'Positive'],
+    ['Routine Urinalysis (Microscopy & Dipstick)', { pH: '6', 'Epithelial cells': 'Many' }, 'Normal'],
+    ['Urine Culture & Sensitivity', { Result: 'Growth', Organism: 'E. coli', 'Sensitive to': 'Nitrofurantoin' }, 'Abnormal'],
+    ['Urine Pregnancy Test (hCG)', { Result: 'Positive' }, undefined]
+  ];
+  await Promise.all(cases.map(async ([name, parts, flag]) => assert.equal(only(await oneTest(name, parts)).flag || undefined, flag, `${name} ${JSON.stringify(parts)}`)));
+  assert.equal((await oneTest('Routine Stool Examination (Ova & Parasites)', { Consistency: 'Loose' })).status, 400, 'the parasites are the point of this test');
 });

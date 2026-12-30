@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, IdCard, Search, UserPlus } from 'lucide-react';
-import { createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi } from '../services/api';
+import { createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi, savePatientDetailsApi } from '../services/api';
+import { SexPicker } from '../components/SexPicker';
 import { Appointment, Invoice, Patient, Visit } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { PatientNumberDialog } from '../components/PatientNumberDialog';
@@ -104,6 +105,7 @@ export const ReceptionPage: React.FC = () => {
     return () => events.forEach(e => socket?.off(e, sync));
   }, [socket, loadDesk, openFile, openId]);
 
+  const [sex, setSex] = useState('');
   const run = async (work: () => Promise<void>, fallback: string) => {
     setBusy(true);
     try {
@@ -142,7 +144,7 @@ export const ReceptionPage: React.FC = () => {
         })).data;
       }
       if (form.startVisit) await createVisitApi({ patientId: patient.patientId, visitType: 'Outpatient', department: form.department, reasonForVisit: form.reason.trim() });
-      notify.success(`${patient.fullName} is registered as ${patient.patientId}${form.startVisit ? ' and is on the triage list' : ''}.`);
+      notify.success(`${patient.fullName}, ${patient.gender.toLowerCase()}, is registered as ${patient.patientId}${form.startVisit ? ' and is on the triage list' : ''}.`);
       await Promise.all([search(patient.patientId), loadDesk()]);
       setGiving({ patient, bill: bill && !form.exempt ? bill : undefined });
     }, 'Registration did not finish. Search for the patient before trying again.');
@@ -162,6 +164,16 @@ export const ReceptionPage: React.FC = () => {
       setQuery(patient.patientId);
       await search(patient.patientId);
     }, 'The emergency patient was not registered.');
+  };
+
+  const correctSex = (e: React.FormEvent) => {
+    e.preventDefault();
+    run(async () => {
+      const { data } = await savePatientDetailsApi(file!.patient.patientId, { gender: sex });
+      await Promise.all([openFile(data.patientId), search(data.patientId)]);
+      setSex('');
+      notify.success(`${data.fullName} is now recorded as ${data.gender.toLowerCase()}.`);
+    }, 'The sex was not changed.');
   };
 
   const startVisit = (e: React.FormEvent) => {
@@ -224,7 +236,7 @@ export const ReceptionPage: React.FC = () => {
               <button className="btn btn-quiet !px-3" aria-label="Search"><Search className="w-4 h-4" /></button>
             </form>
             <ul className="divide-y divide-border-gray max-h-[60vh] lg:max-h-[calc(100vh-17rem)] overflow-y-auto">
-              {patients.map(p => <li key={p.patientId}><button onClick={() => openFile(p.patientId)} aria-current={p.patientId === openId} className={`w-full text-left px-4 py-3 focus-visible:!outline-offset-[-2px] ${p.patientId === openId ? 'bg-brand-50 shadow-[inset_4px_0_0_#11706C]' : 'hover:bg-soft-gray'}`}><strong className="text-sm block">{p.fullName}</strong><span className="hint">{p.patientId}, {p.phone}</span></button></li>)}
+              {patients.map(p => <li key={p.patientId}><button onClick={() => openFile(p.patientId)} aria-current={p.patientId === openId} className={`w-full text-left px-4 py-3 focus-visible:!outline-offset-[-2px] ${p.patientId === openId ? 'bg-brand-50 shadow-[inset_4px_0_0_#11706C]' : 'hover:bg-soft-gray'}`}><strong className="text-sm block">{p.fullName}</strong><span className="hint">{p.patientId}, {p.gender}, {p.phone}</span></button></li>)}
               {!patients.length && searching && <li><Loading bare label="Searching" /></li>}
               {!patients.length && !searching && <li className="p-8 text-center text-sm text-muted-navy">{'No patient found. Check the spelling, or register a new patient.'}</li>}
             </ul>
@@ -233,7 +245,7 @@ export const ReceptionPage: React.FC = () => {
             <div className="space-y-4 min-w-0">
               <section className="card p-4 md:p-5 space-y-4">
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div><h2 className="text-xl font-bold">{file.patient.fullName}</h2><p className="hint">{file.patient.patientId}, {file.patient.age} years, {file.patient.gender}</p></div>
+                  <div><h2 className="text-xl font-bold">{file.patient.fullName}</h2><p className="hint">{file.patient.patientId}, {file.patient.age} years, {file.patient.gender} <button className="font-bold text-brand-700 underline ml-1" onClick={() => setSex(file.patient.gender)}>Correct the sex</button></p></div>
                   <div className="flex gap-2"><button className="btn btn-quiet" onClick={() => setGiving({ patient: file.patient })}><IdCard className="w-4 h-4" />Patient number</button><button className="btn btn-primary" onClick={() => setDialog('visit')}>Start a visit</button></div>
                 </div>
                 <dl className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 text-sm">
@@ -275,7 +287,7 @@ export const ReceptionPage: React.FC = () => {
             <div className="grid sm:grid-cols-2 gap-3">
               <label className="sm:col-span-2"><span className="label">Full name</span><input required className="field" value={form.fullName} onChange={e => set({ fullName: e.target.value })} /></label>
               <label><span className="label">Phone</span><input required type="tel" className="field" placeholder="+251 9…" value={form.phone} onChange={e => set({ phone: e.target.value })} /></label>
-              <label><span className="label">Sex</span><select required className="field" value={form.gender} onChange={e => set({ gender: e.target.value })}><option value="">Choose…</option><option>Female</option><option>Male</option><option>Other</option></select></label>
+              <SexPicker value={form.gender} onChange={gender => set({ gender })} />
               <label><span className="label">Date of birth (if known)</span><input type="date" max={localToday()} className="field" value={form.dob} onChange={e => set({ dob: e.target.value, ...(e.target.value ? { age: String(ageFrom(e.target.value)) } : {}) })} /></label>
               <label><span className="label">Age in years</span><input required type="number" min="0" max="120" className="field" value={form.age} onChange={e => set({ age: e.target.value, dob: '' })} /></label>
               <label><span className="label">Allergies</span><input className="field" placeholder="Ask the patient. Separate with commas" value={form.allergies} onChange={e => set({ allergies: e.target.value })} /></label>
@@ -297,13 +309,20 @@ export const ReceptionPage: React.FC = () => {
         </Modal>
       )}
 
+      {sex && file && (
+        <Modal title={`Sex of ${file.patient.fullName}`} onClose={() => setSex('')} footer={<><button className="btn btn-quiet" onClick={() => setSex('')}>Cancel</button><button className="btn btn-primary" form="sex" disabled={busy || sex === file.patient.gender} aria-busy={busy}>Save</button></>}>
+          <form id="sex" onSubmit={correctSex} className="space-y-3"><SexPicker value={sex} onChange={setSex} /><p className="hint">Doctors see this, and it decides which tests can be ordered. The change is written in the audit log.</p></form>
+        </Modal>
+      )}
+
       {dialog === 'emergency' && (
         <Modal title="Emergency patient" onClose={() => setDialog('')} footer={<><button className="btn btn-quiet" onClick={() => setDialog('')}>Cancel</button><button form="emergency" disabled={busy} aria-busy={busy} className="btn bg-rose-700 text-white hover:bg-rose-800">{busy ? 'Sending…' : 'Send to triage now'}</button></>}>
           <form id="emergency" onSubmit={registerEmergency} className="space-y-3">
             <p className="text-sm">Payment is not needed first. Complete the file later.</p>
             <label className="block"><span className="label">What happened?</span><input required autoFocus className="field" value={emergency.reason} onChange={e => setEmergency({ ...emergency, reason: e.target.value })} /></label>
             <label className="block"><span className="label">Name (leave empty if not known)</span><input className="field" value={emergency.fullName} onChange={e => setEmergency({ ...emergency, fullName: e.target.value })} /></label>
-            <div className="grid grid-cols-2 gap-3"><label><span className="label">Age, best guess</span><input required type="number" min="0" max="120" className="field" value={emergency.age} onChange={e => setEmergency({ ...emergency, age: e.target.value })} /></label><label><span className="label">Sex</span><select required className="field" value={emergency.gender} onChange={e => setEmergency({ ...emergency, gender: e.target.value })}><option value="">Choose…</option><option>Female</option><option>Male</option><option>Other</option></select></label></div>
+            <div><label><span className="label">Age, best guess</span><input required type="number" min="0" max="120" className="field" value={emergency.age} onChange={e => setEmergency({ ...emergency, age: e.target.value })} /></label></div>
+            <SexPicker value={emergency.gender} onChange={gender => setEmergency({ ...emergency, gender })} />
             <label className="block"><span className="label">Phone, if known</span><input type="tel" className="field" value={emergency.phone} onChange={e => setEmergency({ ...emergency, phone: e.target.value })} /></label>
           </form>
         </Modal>

@@ -200,6 +200,7 @@ exports.repos = {
     prescriptions: createRepo(schema.prescriptions),
     medicines: createRepo(schema.medicines),
     invoices: createRepo(schema.invoices),
+    chapaPayments: createRepo(schema.chapaPayments),
     appointments: createRepo(schema.appointments),
     admissions: createRepo(schema.admissions),
     medicationOrders: createRepo(schema.medicationOrders),

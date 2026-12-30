@@ -10,6 +10,7 @@ import { initSocket } from './sockets/socketHandler';
 import apiRoutes from './routes/apiRoutes';
 import { isLive } from './config/live';
 import { startReminders } from './controllers/reminderControllers';
+import { startChapaChecks } from './controllers/chapaControllers';
 
 const app = express();
 const server = http.createServer(app);
@@ -50,6 +51,7 @@ const startServer = async () => {
   }
   server.listen(PORT, () => console.log(`MediCare server is running on port ${PORT}. Health check: http://localhost:${PORT}/health`));
   startReminders();
+  startChapaChecks();
 };
 
 process.on('uncaughtException', (err) => {

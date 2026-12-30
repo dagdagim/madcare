@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.SHAPES = exports.payrollRecords = exports.auditLogs = exports.notifications = exports.smsMessages = exports.doseRecords = exports.medicationOrders = exports.admissions = exports.appointments = exports.invoices = exports.medicines = exports.prescriptions = exports.radiologyOrders = exports.laboratoryOrders = exports.consultations = exports.vitalSigns = exports.visits = exports.patients = exports.users = void 0;
+exports.SHAPES = exports.payrollRecords = exports.auditLogs = exports.notifications = exports.smsMessages = exports.doseRecords = exports.medicationOrders = exports.admissions = exports.appointments = exports.chapaPayments = exports.invoices = exports.medicines = exports.prescriptions = exports.radiologyOrders = exports.laboratoryOrders = exports.consultations = exports.vitalSigns = exports.visits = exports.patients = exports.users = void 0;
 const drizzle_orm_1 = require("drizzle-orm");
 const pg_core_1 = require("drizzle-orm/pg-core");
 const zod_1 = require("zod");
@@ -50,8 +50,13 @@ exports.patients = (0, pg_core_1.pgTable)('patients', {
     emergencyContactPhone: (0, pg_core_1.text)().notNull().default('N/A'),
     nationalId: (0, pg_core_1.text)(),
     bloodGroup: (0, pg_core_1.text)().notNull().default('Unknown'),
+    /** Set when our own lab tested the group. After that only a doctor or the lab can change it. */
+    bloodGroupConfirmedAt: moment(),
+    bloodGroupConfirmedBy: (0, pg_core_1.text)(),
+    heightCm: (0, pg_core_1.doublePrecision)(),
     allergies: list(),
     chronicConditions: list(),
+    longTermMedicines: list(),
     previousSurgeries: list(),
     familyHistory: list(),
     insuranceProvider: (0, pg_core_1.text)(),
@@ -74,6 +79,8 @@ exports.visits = (0, pg_core_1.pgTable)('visits', {
     triageLevel: (0, pg_core_1.text)(),
     calledTo: (0, pg_core_1.text)(),
     calledAt: moment(),
+    /** The patient did not come when called. They stay in the queue, behind the people who were already waiting. */
+    skippedAt: moment(),
     registrationDate: created(),
     dischargeDate: moment()
 }, t => [
@@ -240,6 +247,29 @@ exports.invoices = (0, pg_core_1.pgTable)('invoices', {
 }, t => [
     (0, pg_core_1.index)().on(t.visitId), (0, pg_core_1.index)().on(t.orderId), (0, pg_core_1.index)().on(t.patientId), (0, pg_core_1.index)().on(t.paymentStatus), (0, pg_core_1.index)().on(t.paidAt),
     oneOf('invoices_payment_known', t.paymentStatus, ['UNPAID', 'PARTIAL', 'PAID', 'CANCELLED'])
+]);
+/** Payments made on Chapa's page. A row is kept for every link, so money can always be traced to a bill. */
+exports.chapaPayments = (0, pg_core_1.pgTable)('chapa_payments', {
+    ...base(),
+    txRef: (0, pg_core_1.text)().notNull().unique(),
+    invoiceId: (0, pg_core_1.text)().notNull().references(() => exports.invoices.invoiceId),
+    amount: money().notNull(),
+    checkoutUrl: (0, pg_core_1.text)(),
+    /** REVIEW: Chapa has the money but the bill could not take it, so a person must give it back. */
+    status: (0, pg_core_1.text)().notNull().default('PENDING'),
+    note: (0, pg_core_1.text)(),
+    /** Chapa's own number for the payment. */
+    reference: (0, pg_core_1.text)(),
+    startedBy: (0, pg_core_1.text)().notNull(),
+    refundedBy: (0, pg_core_1.text)(),
+    createdAt: created(),
+    checkedAt: moment(),
+    paidAt: moment()
+}, t => [
+    (0, pg_core_1.index)().on(t.invoiceId), (0, pg_core_1.index)().on(t.status),
+    // Two open links for one bill could be paid twice.
+    (0, pg_core_1.uniqueIndex)('chapa_payments_one_open').on(t.invoiceId).where((0, drizzle_orm_1.sql) `${t.status} = 'PENDING'`),
+    oneOf('chapa_payments_status_known', t.status, ['PENDING', 'PAID', 'CANCELLED', 'REVIEW', 'REFUNDED'])
 ]);
 exports.appointments = (0, pg_core_1.pgTable)('appointments', {
     ...base(),

@@ -11,9 +11,13 @@ import {
   IPrescriptionItem,
   ISafetyAlert,
   IPatientChart,
+  IPatientDetails,
   IPendingTreatment,
   IMedicine,
   IInvoice,
+  IChapa,
+  IChapaPayment,
+  IChapaResult,
   IAppointment,
   IAdmission,
   IAdminStats,
@@ -75,13 +79,14 @@ export const getQueueApi = (department?: string, status?: string) => {
 export const updateVisitStatusApi = (id: string, data: { status: string; doctorName?: string; doctorId?: string }) => api.patch<IVisit>(`/visits/${id}/status`, data);
 
 // Vitals
-export const recordVitalsApi = (data: Partial<IVitalSigns>) => api.post<IVitalSigns>('/vitals', data);
+export const recordVitalsApi = (data: Partial<IVitalSigns> & { details?: IPatientDetails }) => api.post<IVitalSigns>('/vitals', data);
 export const getVitalsByVisitApi = (visitId: string) => api.get<IVitalSigns>(`/vitals/visit/${visitId}`);
 
 // Consultations
 export const saveVisitNoteApi = (visitId: string, data: Partial<IConsultation>) => api.put<IConsultation>(`/consultations/visit/${visitId}`, data);
 export const completeVisitApi = (visitId: string, finishWithOpenOrders = false) =>
   api.post<{ visit: IVisit; note: IConsultation }>(`/consultations/visit/${visitId}/complete`, { finishWithOpenOrders });
+export const savePatientDetailsApi = (patientId: string, data: IPatientDetails) => api.patch<IPatient>(`/patients/${patientId}/details`, data);
 export const getPatientChartApi = (patientId: string) => api.get<IPatientChart>(`/patients/${patientId}/chart`);
 export const getMyChartApi = () => api.get<IPatientChart>('/portal/me');
 export const getPendingTreatmentsApi = () => api.get<IPendingTreatment[]>('/treatments/pending');
@@ -112,6 +117,8 @@ export const getPrescriptionsApi = () => api.get<IPrescription[]>('/pharmacy/pre
 export const dispensePrescriptionApi = (id: string) => api.patch<IPrescription>(`/pharmacy/prescriptions/${id}/dispense`);
 export const getMedicinesApi = () => api.get<IMedicine[]>('/pharmacy/medicines');
 export const createMedicineApi = (data: Partial<IMedicine>) => api.post<IMedicine>('/pharmacy/medicines', data);
+export const setMedicinePriceApi = (id: string, sellingPrice: number) => api.patch<IMedicine>(`/pharmacy/medicines/${id}/price`, { sellingPrice });
+export const giveFromStockApi = (id: string) => api.post<IPrescription>(`/pharmacy/prescriptions/${id}/from-stock`);
 export const restockMedicineApi = (id: string, data: { quantityToAdd: number; batchNo?: string; expiryDate?: string }) => api.patch<IMedicine>(`/pharmacy/medicines/${id}/restock`, data);
 
 // Inpatient Wards
@@ -131,12 +138,18 @@ export const recordDoseApi = (orderNo: string, data: { status: string; reason?: 
 
 // Waiting-room screen
 export const callPatientApi = (visitId: string, room: string) => api.post<IRoomCall>(`/visits/${visitId}/call`, { room });
+export const skipPatientApi = (visitId: string) => api.post<IVisit>(`/visits/${visitId}/skip`);
 export const getDisplayApi = () => api.get<IDisplay>('/public/display');
 
 // Billing
 export const createInvoiceApi = (data: Partial<IInvoice>) => api.post<IInvoice>('/billing/invoices', data);
 export const getInvoicesApi = () => api.get<IInvoice[]>('/billing/invoices');
 export const processPaymentApi = (id: string, data: { paymentMethod: string; paidAmount: number }) => api.post<IInvoice>(`/billing/invoices/${id}/pay`, data);
+export const getChapaApi = () => api.get<IChapa>('/billing/chapa');
+export const startChapaApi = (invoiceId: string, amount: number) => api.post<IChapaResult>(`/billing/invoices/${invoiceId}/chapa`, { amount });
+export const checkChapaApi = (txRef: string) => api.get<IChapaResult>(`/billing/chapa/${txRef}`);
+export const cancelChapaApi = (txRef: string) => api.post<IChapaResult>(`/billing/chapa/${txRef}/cancel`);
+export const chapaRefundedApi = (txRef: string) => api.post<IChapaPayment>(`/billing/chapa/${txRef}/refunded`);
 
 // Appointments
 export const getAppointmentsApi = () => api.get<IAppointment[]>('/appointments');

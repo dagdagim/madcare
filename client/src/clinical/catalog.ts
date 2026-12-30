@@ -1,6 +1,6 @@
 import { PrescriptionItem } from '../types';
 
-export interface LabTest { testName: string; price: number; sample: string; category: string }
+export interface LabTest { testName: string; price: number; sample: string; category: string; onlyFor?: 'Female' | 'Male' }
 export const LAB_TESTS: LabTest[] = [
   { testName: 'Complete Blood Count (CBC) with Diff', price: 250, sample: 'Blood', category: 'Hematology' },
   { testName: 'Blood Film for Malaria (Microscopy)', price: 150, sample: 'Blood', category: 'Parasitology' },
@@ -21,7 +21,7 @@ export const LAB_TESTS: LabTest[] = [
   { testName: 'Serum Calcium (Total / Ionized)', price: 180, sample: 'Blood', category: 'Chemistry' },
   { testName: 'Routine Urinalysis (Microscopy & Dipstick)', price: 150, sample: 'Urine', category: 'Urinalysis' },
   { testName: 'Urine Culture & Sensitivity', price: 400, sample: 'Urine', category: 'Microbiology' },
-  { testName: 'Urine Pregnancy Test (hCG)', price: 100, sample: 'Urine', category: 'Reproductive' },
+  { testName: 'Urine Pregnancy Test (hCG)', price: 100, sample: 'Urine', category: 'Reproductive', onlyFor: 'Female' },
   { testName: 'Routine Stool Examination (Ova & Parasites)', price: 140, sample: 'Stool', category: 'Parasitology' },
   { testName: 'H. Pylori Stool Antigen Test', price: 350, sample: 'Stool', category: 'Gastrointestinal' },
   { testName: 'Stool Occult Blood Test (FOBT)', price: 180, sample: 'Stool', category: 'Gastrointestinal' },
@@ -37,6 +37,9 @@ export const LAB_TESTS: LabTest[] = [
   { testName: 'Gram Stain Examination', price: 150, sample: 'Fluid / CSF', category: 'Microbiology' },
 ];
 
+/** The server refuses these too, see sexCheck.ts. A patient recorded as Other is never stopped. */
+export const fits = (t: { onlyFor?: string }, sex: string) => !t.onlyFor || sex === 'Other' || t.onlyFor === sex;
+
 export const LAB_PANELS: Array<{ name: string; tests: string[] }> = [
   { name: 'Malaria & Acute Febrile Illness', tests: ['Blood Film for Malaria (Microscopy)', 'Rapid Malaria Antigen (RDT)', 'Complete Blood Count (CBC) with Diff'] },
   { name: 'Typhoid / Enteric Fever', tests: ['Widal Agglutination Test (Typhoid)', 'Complete Blood Count (CBC) with Diff'] },
@@ -50,7 +53,7 @@ export const LAB_PANELS: Array<{ name: string; tests: string[] }> = [
   { name: 'Antenatal / Prenatal Screen', tests: ['Urine Pregnancy Test (hCG)', 'Blood Group & Rh Factor', 'HIV 1/2 Antibody Rapid Screen', 'VDRL / Syphilis Rapid Test (RPR)'] },
 ];
 
-export const SCANS: Array<{ modality: 'X-Ray' | 'Ultrasound' | 'CT Scan' | 'MRI' | 'ECG'; name: string; price: number }> = [
+export const SCANS: Array<{ modality: 'X-Ray' | 'Ultrasound' | 'CT Scan' | 'MRI' | 'ECG'; name: string; price: number; onlyFor?: 'Female' | 'Male' }> = [
   { modality: 'X-Ray', name: 'Chest PA View (Lungs & Heart)', price: 450 },
   { modality: 'X-Ray', name: 'Plain Abdomen (Erect & Supine)', price: 480 },
   { modality: 'X-Ray', name: 'Lumbar Spine (AP & Lateral)', price: 550 },
@@ -58,7 +61,7 @@ export const SCANS: Array<{ modality: 'X-Ray' | 'Ultrasound' | 'CT Scan' | 'MRI'
   { modality: 'X-Ray', name: 'Knee Joint (AP & Lateral)', price: 420 },
   { modality: 'X-Ray', name: 'Skull (AP & Lateral)', price: 500 },
   { modality: 'Ultrasound', name: 'Abdominal & Pelvic Ultrasound', price: 600 },
-  { modality: 'Ultrasound', name: 'Obstetric / Fetal Ultrasound', price: 500 },
+  { modality: 'Ultrasound', name: 'Obstetric / Fetal Ultrasound', price: 500, onlyFor: 'Female' },
   { modality: 'Ultrasound', name: 'Thyroid Ultrasound Scan', price: 550 },
   { modality: 'Ultrasound', name: 'Renal & Urinary Bladder US', price: 520 },
   { modality: 'CT Scan', name: 'Brain CT (Non-Contrast)', price: 2500 },
@@ -201,8 +204,17 @@ export const RX_SETS: Array<{ name: string; medicines: string[] }> = [
 
 const ingredient = (name: string) => name.toLowerCase().split(/[\s(/]/)[0];
 
-export const defaultsFor = (medicineName: string): DrugDefault => {
+/** How each form on the pharmacy's list is taken. An injection has no usual route here, so the doctor must choose one. */
+const FORM_USE: Record<string, { doseUnit: string; route: string; doseAmount: number }> = {
+  Tablet: { doseUnit: 'tablet', route: 'Oral', doseAmount: 1 }, Capsule: { doseUnit: 'capsule', route: 'Oral', doseAmount: 1 }, Syrup: { doseUnit: 'ml', route: 'Oral', doseAmount: 5 },
+  Sachet: { doseUnit: 'sachet', route: 'Oral', doseAmount: 1 }, Inhaler: { doseUnit: 'puff', route: 'Inhaled', doseAmount: 2 }, Ointment: { doseUnit: 'application', route: 'Topical', doseAmount: 1 },
+  Injectable: { doseUnit: 'ampoule', route: '', doseAmount: 1 }, Drops: { doseUnit: 'drop', route: '', doseAmount: 1 }
+};
+
+/** `stockForm` is the form on the pharmacy's list. It wins over a guess, so an injection is never written as a tablet. */
+export const defaultsFor = (medicineName: string, stockForm = ''): DrugDefault => {
   const exact = DRUGS.find(d => d.medicineName.toLowerCase() === medicineName.toLowerCase());
   const similar = DRUGS.find(d => ingredient(d.medicineName) === ingredient(medicineName) && /syrup|suspension/i.test(d.medicineName) === /syrup|suspension/i.test(medicineName));
-  return { ...(exact || similar || oral(medicineName, 'Tablet', 1, 'OD', 5)), medicineName };
+  const base = exact || similar || oral(medicineName, 'Tablet', 1, 'OD', 5), use = FORM_USE[stockForm];
+  return { ...base, ...(use && !exact && base.doseUnit !== use.doseUnit ? { ...use, form: stockForm } : {}), medicineName };
 };

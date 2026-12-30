@@ -5,10 +5,12 @@ const auth_1 = require("../middleware/auth");
 const apiControllers_1 = require("../controllers/apiControllers");
 const clinicalControllers_1 = require("../controllers/clinicalControllers");
 const wardControllers_1 = require("../controllers/wardControllers");
+const patientDetailsController_1 = require("../controllers/patientDetailsController");
 const displayControllers_1 = require("../controllers/displayControllers");
 const reminderControllers_1 = require("../controllers/reminderControllers");
 const accountControllers_1 = require("../controllers/accountControllers");
 const patientNumberController_1 = require("../controllers/patientNumberController");
+const chapaControllers_1 = require("../controllers/chapaControllers");
 const ministryReportController_1 = require("../controllers/ministryReportController");
 const router = (0, express_1.Router)();
 const doctors = (0, auth_1.requireRole)(['doctor']);
@@ -38,6 +40,7 @@ router.get('/consultations/visit/:visitId', auth_1.verifyToken, auth_1.staffOnly
 // Patient chart: staff see any chart, a patient account sees only its own
 router.get('/patients/:id/number', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), patientNumberController_1.getPatientNumber);
 router.post('/patients/:id/number/sms', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), patientNumberController_1.textPatientNumber);
+router.patch('/patients/:id/details', auth_1.verifyToken, (0, auth_1.requireRole)(['nurse', 'doctor', 'lab_tech', 'receptionist']), patientDetailsController_1.savePatientDetails);
 router.get('/patients/:id/chart', auth_1.verifyToken, (0, auth_1.requireRole)(['doctor', 'nurse']), clinicalControllers_1.getPatientChart);
 router.get('/portal/me', auth_1.verifyToken, clinicalControllers_1.getMyChart);
 // Laboratory
@@ -61,6 +64,8 @@ router.get('/pharmacy/prescriptions', auth_1.verifyToken, auth_1.staffOnly, apiC
 router.patch('/pharmacy/prescriptions/:id/dispense', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'pharmacist']), clinicalControllers_1.dispensePrescription);
 router.get('/pharmacy/medicines', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getMedicines);
 router.post('/pharmacy/medicines', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'pharmacist']), apiControllers_1.createMedicine);
+router.patch('/pharmacy/medicines/:id/price', auth_1.verifyToken, (0, auth_1.requireRole)(['pharmacist']), clinicalControllers_1.setMedicinePrice);
+router.post('/pharmacy/prescriptions/:id/from-stock', auth_1.verifyToken, (0, auth_1.requireRole)(['pharmacist']), clinicalControllers_1.giveFromStock);
 router.patch('/pharmacy/medicines/:id/restock', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'pharmacist']), apiControllers_1.restockMedicine);
 // Inpatient Wards
 router.get('/admissions', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getAdmissions);
@@ -76,11 +81,19 @@ router.patch('/ward/medicines/:orderNo/stop', auth_1.verifyToken, doctors, wardC
 router.post('/ward/medicines/:orderNo/doses', auth_1.verifyToken, (0, auth_1.requireRole)(['nurse']), wardControllers_1.recordDose);
 // Waiting-room screen
 router.post('/visits/:id/call', auth_1.verifyToken, auth_1.staffOnly, displayControllers_1.callPatient);
+router.post('/visits/:id/skip', auth_1.verifyToken, auth_1.staffOnly, displayControllers_1.skipPatient);
 router.get('/public/display', displayControllers_1.getDisplay);
 // Billing & Finance
 router.post('/billing/invoices', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'receptionist', 'doctor', 'cashier', 'accountant']), apiControllers_1.createInvoice);
 router.get('/billing/invoices', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getInvoices);
 router.post('/billing/invoices/:id/pay', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'receptionist', 'cashier', 'accountant']), clinicalControllers_1.processPayment);
+// Payments on Chapa's page
+router.get('/billing/chapa', auth_1.verifyToken, cashDesk, chapaControllers_1.getChapa);
+router.post('/billing/invoices/:id/chapa', auth_1.verifyToken, cashDesk, chapaControllers_1.startChapa);
+router.get('/billing/chapa/:txRef', auth_1.verifyToken, cashDesk, chapaControllers_1.getChapaPayment);
+router.post('/billing/chapa/:txRef/cancel', auth_1.verifyToken, cashDesk, chapaControllers_1.cancelChapa);
+router.post('/billing/chapa/:txRef/refunded', auth_1.verifyToken, (0, auth_1.requireRole)(['cashier', 'accountant']), chapaControllers_1.chapaRefunded);
+router.all('/public/chapa', chapaControllers_1.chapaCalled);
 // Appointments
 router.get('/appointments', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getAppointments);
 router.post('/appointments', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.createAppointment);

@@ -1,10 +1,12 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Info, Printer, Send, Trash2, XCircle } from 'lucide-react';
+import { AlertTriangle, ChevronDown, Info, Printer, Send, Trash2, XCircle } from 'lucide-react';
 import { cancelPrescriptionApi, createPrescriptionApi, getMedicinesApi, previewPrescriptionApi } from '../../services/api';
 import { Medicine, Patient, Prescription, PrescriptionItem, ISafetyAlert, Visit } from '../../types';
 import { Combobox } from '../../components/Combobox';
 import { ExternalPrescriptionModal } from '../../components/ExternalPrescriptionModal';
 import { Modal } from '../../components/Modal';
+import { etb } from '../../components/MedicinePrice';
+import { StockList } from '../../components/StockList';
 import { StatusBadge } from '../../components/StatusBadge';
 import { defaultsFor, DRUGS, RX_SETS } from '../../clinical/catalog';
 import { ADVICE, directions, directionsAm, doseText, DOSE_UNITS, FREQUENCIES, quantityFor, ROUTES } from '../../clinical/directions';
@@ -44,9 +46,12 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
   const [cancelling, setCancelling] = useState<Prescription | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 
+  const [listOpen, setListOpen] = useState(true);
+  const [stockLoaded, setStockLoaded] = useState(false);
+  // Read again after sending and each time the list is opened, because other doctors use the same stock.
   useEffect(() => {
-    getMedicinesApi().then(res => setMedicines(res.data)).catch(err => notify.error(errorText(err, 'The pharmacy stock list could not be loaded.')));
-  }, []);
+    getMedicinesApi().then(res => { setMedicines(res.data); setStockLoaded(true); }).catch(err => notify.error(errorText(err, 'The pharmacy stock list could not be loaded.')));
+  }, [listOpen, sent.length]);
 
   const finalItems = useMemo(() => items.map(complete), [items]);
   const key = JSON.stringify(finalItems);
@@ -66,16 +71,16 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
   }, [key, patient.patientId]);
 
   /** Prefer the exact name the pharmacy uses, so the price and stock can be found. */
-  const stockName = (name: string) => medicines.find(m => simple(m.name) === simple(name))?.name || name;
+  const inStock = (name: string) => medicines.find(m => simple(m.name) === simple(name));
   const addMedicine = (name: string) => {
-    const base = { ...defaultsFor(stockName(name)), unitPrice: 0, quantity: 0, dose: '', frequency: '' } as PrescriptionItem;
+    const base = { ...defaultsFor(inStock(name)?.name || name, inStock(name)?.dosageForm), unitPrice: 0, quantity: 0, dose: '', frequency: '' } as PrescriptionItem;
     setItems(list => [...list, { ...base, quantity: quantityFor(base) }]);
   };
 
   const q = search.trim().toLowerCase();
   const options = useMemo(() => {
     if (!q) return [];
-    const stock = medicines.filter(m => `${m.name} ${m.category}`.toLowerCase().includes(q)).map(m => ({ key: m.name, label: m.name, detail: m.stockQuantity > 0 ? `${m.stockQuantity} in stock, ${m.sellingPrice} ETB each` : 'Out of stock' }));
+    const stock = medicines.filter(m => `${m.name} ${m.category}`.toLowerCase().includes(q)).map(m => ({ key: m.name, label: m.name, detail: m.stockQuantity > 0 ? `${m.stockQuantity} in stock, ${m.sellingPrice ? `${m.sellingPrice} ETB each` : 'no price yet'}` : 'Out of stock' }));
     const others = DRUGS.filter(d => d.medicineName.toLowerCase().includes(q) && !medicines.some(m => simple(m.name) === simple(d.medicineName))).map(d => ({ key: d.medicineName, label: d.medicineName, detail: 'Outside pharmacy' }));
     const list = [...stock, ...others].slice(0, 9);
     return list.some(o => o.label.toLowerCase() === q) ? list : [...list, { key: search.trim(), label: `Use “${search.trim()}”`, detail: 'Not in the list' }];
@@ -132,6 +137,10 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
       {!readOnly && (
         <section className="card p-4 md:p-5 space-y-4">
           <Combobox label="Search medicine" placeholder="Search a medicine to add" value={search} onChange={setSearch} options={options} onSelect={name => { addMedicine(name); setSearch(''); }} />
+          <div className="space-y-2">
+            <button type="button" className="flex items-center gap-1.5 text-sm font-bold text-brand-700" aria-expanded={listOpen} onClick={() => setListOpen(o => !o)}><ChevronDown className={`w-4 h-4 transition-transform ${listOpen ? '' : '-rotate-90'}`} />In our pharmacy{stockLoaded ? `, ${medicines.length} medicine${medicines.length === 1 ? '' : 's'}` : ''}</button>
+            {listOpen && stockLoaded && <StockList medicines={medicines} chosen={items.map(i => i.medicineName)} onAdd={addMedicine} />}
+          </div>
           <div className="flex flex-wrap items-center gap-2">
             <span className="text-xs font-semibold text-muted-navy">Start from a set</span>
             {RX_SETS.map(s => <button key={s.name} className="btn btn-sm btn-quiet" onClick={() => s.medicines.forEach(addMedicine)}>{s.name}</button>)}
@@ -150,18 +159,18 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
                     <div>
                       <p className="font-bold">{item.medicineName}</p>
                       {info && <p className={`text-xs ${info.fulfilment === 'HOSPITAL' ? 'text-green-800' : 'text-amber-900'}`}>
-                        {info.fulfilment === 'HOSPITAL' ? `In stock, ${info.quantity * info.unitPrice} ETB` : info.inStock ? `Only ${info.inStock} in stock. The patient buys it outside.` : 'Not in stock. The patient buys it outside.'}
+                        {info.fulfilment === 'HOSPITAL' ? (info.unitPrice ? `In stock, ${info.quantity} × ${etb(info.unitPrice)} = ${etb(info.quantity * info.unitPrice)}` : 'In stock, but it has no price yet. The pharmacy sets it before the patient pays.') : info.inStock ? `Only ${info.inStock} in stock. The patient buys it outside.` : 'Not in stock. The patient buys it outside.'}
                       </p>}
                     </div>
                     <button aria-label={`Remove ${item.medicineName}`} className="p-2 rounded-lg text-rose-800 hover:bg-rose-50" onClick={() => setItems(list => list.filter((_, j) => j !== i))}><Trash2 className="w-4 h-4" /></button>
                   </div>
-                  <div className="grid grid-cols-2 md:grid-cols-[1.2fr_1fr_1.4fr_.7fr_.8fr] gap-3 px-3.5 py-3">
+                  <div className="grid grid-cols-2 md:grid-cols-[1.6fr_1fr_1.3fr_.6fr_.7fr] gap-3 px-3.5 py-3">
                     <div className="col-span-2 md:col-span-1"><label className="label" htmlFor={`dose-${i}`}>Dose</label>
                       <div className="flex gap-1.5">
-                        <input id={`dose-${i}`} type="number" min="0" step="any" className="field !w-16 !px-2" value={item.doseAmount || ''} onChange={e => change(i, { doseAmount: Number(e.target.value) })} />
+                        <input id={`dose-${i}`} type="number" min="0" step="any" className="field !w-14 !px-2" value={item.doseAmount || ''} onChange={e => change(i, { doseAmount: Number(e.target.value) })} />
                         <select aria-label="Dose unit" className="field !px-2 min-w-0" value={item.doseUnit} onChange={e => change(i, { doseUnit: e.target.value })}>{DOSE_UNITS.map(u => <option key={u}>{u}</option>)}</select>
                       </div></div>
-                    <label><span className="label">Route</span><select className="field !px-2" value={item.route} onChange={e => change(i, { route: e.target.value })}>{ROUTES.map(r => <option key={r.name}>{r.name}</option>)}</select></label>
+                    <label><span className="label">Route</span><select className="field !px-2" value={item.route} onChange={e => change(i, { route: e.target.value })}>{!item.route && <option value="">Choose…</option>}{ROUTES.map(r => <option key={r.name}>{r.name}</option>)}</select></label>
                     <label><span className="label">How often</span><select className="field !px-2" value={item.frequencyCode} onChange={e => change(i, { frequencyCode: e.target.value })}>{FREQUENCIES.map(f => <option key={f.code} value={f.code}>{f.label}</option>)}</select></label>
                     <label><span className="label">Days</span><input type="number" min="1" className="field !px-2" value={item.durationDays || ''} onChange={e => change(i, { durationDays: Number(e.target.value) })} /></label>
                     <label><span className="label">Quantity</span><input type="number" min="1" className="field !px-2" value={item.quantity || ''} onChange={e => change(i, { quantity: Number(e.target.value) })} /></label>
@@ -207,7 +216,7 @@ export const PrescribeTab: React.FC<Props> = ({ patient, visit, hasDiagnosis, it
             <label className="block"><span className="label">Note to the pharmacist</span><input className="field" value={pharmacyNote} onChange={e => setPharmacyNote(e.target.value)} /></label>
             {!hasDiagnosis && <p className="text-sm text-amber-900">No diagnosis is recorded yet. The pharmacist uses it to check the prescription.</p>}
             <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border-gray pt-4">
-              <p className="text-sm">{checked ? <><strong>{total} ETB</strong> to pay at reception</> : <span className="text-muted-navy">Checking safety and stock…</span>}</p>
+              <p className="text-sm">{checked ? <><strong>{etb(total)}</strong> to pay at reception</> : <span className="text-muted-navy">Checking safety and stock…</span>}</p>
               <div className="flex gap-2">
                 <button className="btn btn-quiet" onClick={() => setItems([])}>Clear</button>
                 <button className="btn btn-primary" disabled={sending || !checked || incomplete || (high.length > 0 && reason.trim().length < 5)} aria-busy={sending} onClick={send}><Send className="w-4 h-4" />Send to pharmacy</button>

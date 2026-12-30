@@ -111,7 +111,7 @@ export const Worklist: React.FC<{ onOpen: (visitId: string) => void }> = ({ onOp
                       <span className="hidden xl:block text-xs font-semibold">{level?.name || (emergency ? 'Emergency' : 'Not graded')}</span>
                       <span className="min-w-0 col-span-2 sm:col-span-1">
                         <span className="block font-bold text-sm xl:truncate">{v.patientName}</span>
-                        <span className="mt-1 flex"><Token>{v.queueToken}</Token></span>
+                        <span className="mt-1 flex"><Token>{v.queueToken}</Token>{v.skippedAt && <span className="ml-2 self-center text-2xs font-bold text-amber-900">Did not come when called</span>}</span>
                       </span>
                       <span className="text-sm text-muted-navy xl:truncate max-sm:order-1 order-3 xl:order-none col-span-2 xl:col-span-1">{v.reasonForVisit}</span>
                       <span className="hint tabular max-sm:order-3 order-4 xl:order-none" title="Time since arrival">{waitedFor(v.registrationDate)}</span>
@@ -119,7 +119,7 @@ export const Worklist: React.FC<{ onOpen: (visitId: string) => void }> = ({ onOp
                       <ChevronRight className="hidden xl:block w-5 h-5 text-muted-navy transition-transform duration-150 group-hover:translate-x-1" />
                     </span>
                   </button>
-                  {CALLABLE.includes(v.status) && <span className="pr-3 pl-1"><CallButton small visitId={v.visitId} token={v.queueToken} /></span>}
+                  {CALLABLE.includes(v.status) && <span className="pr-3 pl-1"><CallButton small visit={v} /></span>}
                 </li>
               );
             })}

@@ -4,15 +4,18 @@
  * This is a short list of common, well-established problems. It is NOT a full drug database and
  * must be reviewed by the hospital's pharmacist. "high" alerts need a written reason to continue.
  */
+import { wrongSexMedicine } from './sexCheck';
+
 export interface SafetyAlert {
   severity: 'high' | 'caution';
-  type: 'allergy' | 'interaction' | 'duplicate' | 'condition' | 'age' | 'dose';
+  type: 'allergy' | 'interaction' | 'duplicate' | 'condition' | 'age' | 'dose' | 'sex';
   medicines: string[];
   message: string;
 }
 
 export interface SafetyPatient {
   age?: number;
+  gender?: string;
   allergies?: string[];
   chronicConditions?: string[];
 }
@@ -148,6 +151,9 @@ export const checkPrescription = (items: any[], patient: SafetyPatient, currentM
         add({ severity: 'caution', type: 'allergy', medicines: [name], message: `Patient is allergic to ${allergy}. Cross-reaction with ${name} is uncommon but possible. Ask how severe the reaction was.` });
       }
     }
+
+    const sex = wrongSexMedicine(name, patient.gender);
+    if (sex) add({ ...sex, type: 'sex', medicines: [name] });
 
     for (const [words, group, severity, text] of CONDITIONS) {
       if (groups.includes(group) && has(conditions, words)) add({ severity, type: 'condition', medicines: [name], message: `${name} ${text}` });

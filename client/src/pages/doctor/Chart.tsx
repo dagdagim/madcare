@@ -148,6 +148,7 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
   const finished = visit.status === 'DISCHARGED';
   const allergies = known(patient.allergies);
   const conditions = known(patient.chronicConditions);
+  const always = known(patient.longTermMedicines);
   const resultsReady = [...labOrders, ...radiologyOrders].filter(o => o.orderStatus === 'COMPLETED').length;
   const activeRx = prescriptions.filter(rx => rx.status !== 'CANCELLED');
   const primary = draft.diagnoses.find(d => d.type === 'primary');
@@ -191,12 +192,12 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <h1 className="text-xl font-bold">{patient.fullName}</h1>
               <Token>{visit.queueToken}</Token>
-              <span className="text-sm">{patient.age} years, {patient.gender}, blood group {bloodGroupOf(patient.bloodGroup)}</span>
+              <span className="text-sm">{patient.age} years, {patient.gender}, blood group {bloodGroupOf(patient.bloodGroup)}{patient.bloodGroupConfirmedAt ? ', tested here' : ''}</span>
               <StatusBadge status={visit.status} />
             </div>
             <p className="hint">{patient.patientId}, arrived {waitedFor(visit.registrationDate)} ago</p>
           </div>
-          {!finished && visit.status !== 'ADMITTED' && <CallButton visitId={visit.visitId} token={visit.queueToken} />}
+          {!finished && visit.status !== 'ADMITTED' && <CallButton visit={visit} onSkipped={goBack} />}
           <div className={`rounded-xl px-3 py-2 text-sm border ${allergies.length ? 'bg-rose-50 border-rose-300 text-rose-900' : 'bg-soft-gray border-border-gray text-muted-navy'}`}>
             {allergies.length ? <span className="flex items-center gap-2"><AlertTriangle className="w-4 h-4 shrink-0" /><span><strong>Allergic to</strong> {allergies.join(', ')}</span></span> : 'No allergies recorded'}
           </div>
@@ -229,10 +230,10 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
           {finished && <p className="card p-3.5 text-sm">This visit is finished, so its record is read-only. Reception can start a new visit.</p>}
 
           {tab === 'note' && <NoteTab draft={draft} edit={edit} readOnly={finished} />}
-          {tab === 'tests' && <TestsTab visit={visit} labOrders={labOrders} radiologyOrders={radiologyOrders} diagnosis={primary?.name || ''} readOnly={finished} onChange={load} />}
+          {tab === 'tests' && <TestsTab patient={patient} visit={visit} labOrders={labOrders} radiologyOrders={radiologyOrders} diagnosis={primary?.name || ''} readOnly={finished} onChange={load} onCorrect={() => setTab('history')} />}
           {tab === 'prescribe' && <PrescribeTab patient={patient} visit={visit} hasDiagnosis={!!primary} items={rxItems} setItems={setRxItems} sent={prescriptions} readOnly={finished} beforeSend={flush} onChange={load} />}
           {tab === 'treatment' && <TreatmentTab draft={draft} edit={edit} readOnly={finished} />}
-          {tab === 'history' && <HistoryTab chart={chart} currentVisitId={visitId} canRepeat={!finished} onRepeat={items => { setRxItems(list => [...list, ...items]); setTab('prescribe'); notify.success('Added to the prescription. Check every dose before sending.'); }} />}
+          {tab === 'history' && <HistoryTab chart={chart} onChange={load} currentVisitId={visitId} canRepeat={!finished} onRepeat={items => { setRxItems(list => [...list, ...items]); setTab('prescribe'); notify.success('Added to the prescription. Check every dose before sending.'); }} />}
         </div>
 
         <aside className="card p-4 space-y-4 xl:sticky xl:top-20" aria-label="This visit">
@@ -250,6 +251,7 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
           <SideList title="Medicines" empty="None prescribed" onOpen={() => setTab('prescribe')} rows={activeRx.flatMap(rx => rx.items.map(i => ({ text: i.medicineName, badge: rx.status })))} />
           <SideList title="Treatment" empty="None planned" onOpen={() => setTab('treatment')} rows={draft.treatments.map(t => ({ text: t.name, badge: t.status === 'DONE' ? 'COMPLETED' : 'PENDING' }))} />
           {conditions.length > 0 && <SideList title="Long-term conditions" empty="" onOpen={() => setTab('history')} rows={conditions.map(text => ({ text }))} />}
+          {always.length > 0 && <SideList title="Medicines taken every day" empty="" onOpen={() => setTab('history')} rows={always.map(text => ({ text }))} />}
 
           <div className="space-y-2 pt-1">
             {!finished && <button className="btn btn-primary w-full" disabled={finishing} onClick={() => finish()}><CheckCircle2 className="w-4 h-4" />{note?.status === 'SIGNED' ? 'Sign the note again' : 'Sign and finish visit'}</button>}

@@ -5,6 +5,8 @@ const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
 const repo_1 = require("../config/repo");
 const client_1 = require("../db/client");
+const httpError_1 = require("../config/httpError");
+const patientDetails_1 = require("../services/patientDetails");
 // Helper to log audit
 const recordAudit = async (req, action, details, patientId) => {
     try {
@@ -64,7 +66,11 @@ const newInvoice = (data) => (0, repo_1.createNumbered)(repo_1.repos.invoices, '
 const newAppointment = (data) => (0, repo_1.createNumbered)(repo_1.repos.appointments, 'appointmentId', 'APT', 45, { status: 'Scheduled', ...data, createdAt: new Date() }, 4);
 const createPatient = async (req, res) => {
     try {
-        const patient = await newPatient(req.body);
+        // Only a lab test confirms a blood group.
+        const { bloodGroupConfirmedAt, bloodGroupConfirmedBy, ...details } = req.body;
+        if (!patientDetails_1.SEXES.includes(details.gender))
+            return res.status(400).json({ message: 'Choose the patient’s sex.' });
+        const patient = await newPatient(details);
         await (0, exports.recordAudit)(req, 'CREATE_PATIENT', `Registered new patient ${patient.fullName} (${patient.patientId})`, patient.patientId);
         return res.status(201).json(patient);
     }
@@ -139,20 +145,22 @@ const recordVitals = async (req, res) => {
     try {
         const { visitId, patientId, temperature, weight, height, bpSystolic, bpDiastolic, pulse, spO2, respRate, painScore, glucose, bloodGroup, notes, triageLevel } = req.body;
         const bmi = height > 0 && weight > 0 ? Number((weight / (height * height)).toFixed(1)) : undefined;
+        // Lasting details go on the patient first. If they are refused, nothing is saved and the nurse can correct them.
+        const person = await repo_1.repos.patients.findOne({ patientId });
+        await (0, patientDetails_1.saveDetails)(req, patientId, { ...req.body.details, ...(bloodGroup ? { bloodGroup } : {}), ...(height > 0 && person?.age >= 18 ? { heightCm: height * 100 } : {}) });
         const reading = {
             visitId, patientId, temperature, weight, height, bpSystolic, bpDiastolic, pulse, spO2, respRate, painScore, glucose, bloodGroup, bmi, notes,
             recordedBy: req.user?.name || 'Triage Nurse', createdAt: new Date()
         };
         const vitals = await repo_1.repos.vitals.updateOne({ visitId }, reading) || await repo_1.repos.vitals.create(reading);
-        // Update the patient's blood group if the triage nurse entered one
-        if (bloodGroup && !/pending|unknown/i.test(bloodGroup))
-            await repo_1.repos.patients.updateOne({ patientId }, { bloodGroup });
-        await repo_1.repos.visits.updateOne({ visitId }, { status: 'WAITING_DOCTOR', ...(triageLevel ? { triageLevel } : {}) });
+        await repo_1.repos.visits.updateOne({ visitId }, { status: 'WAITING_DOCTOR', skippedAt: null, ...(triageLevel ? { triageLevel } : {}) });
         (0, socketHandler_1.emitEvent)('queue-update', { visitId, status: 'WAITING_DOCTOR', message: `Vitals recorded for ${visitId}` });
         await (0, exports.recordAudit)(req, 'RECORD_VITALS', `Recorded vital signs and blood group (${bloodGroup || 'N/A'}) for visit ${visitId}`, patientId);
         return res.status(201).json(vitals);
     }
     catch (error) {
+        if (error instanceof httpError_1.HttpError)
+            return res.status(error.status).json({ message: error.message });
         return res.status(500).json({ message: error.message });
     }
 };
@@ -226,6 +234,8 @@ const getMedicines = async (req, res) => {
 exports.getMedicines = getMedicines;
 const createMedicine = async (req, res) => {
     try {
+        if (!(Number(req.body.sellingPrice) > 0))
+            return res.status(400).json({ message: 'Enter a selling price above 0 ETB.' });
         const med = await repo_1.repos.medicines.create(req.body);
         await (0, exports.recordAudit)(req, 'CREATE_MEDICINE', `Added medicine ${med.name} into stock`);
         return res.status(201).json(med);
@@ -364,6 +374,8 @@ const createPublicAppointment = async (req, res) => {
         if (!patientName || !patientPhone) {
             return res.status(400).json({ message: 'Patient full name and phone number are required.' });
         }
+        if (!patientDetails_1.SEXES.includes(gender))
+            return res.status(400).json({ message: 'Choose the patient’s sex.' });
         const dept = department || 'General Medicine';
         const doctor = doctorName || 'Attending Physician';
         const why = reason || 'Online Consultation Booking';
@@ -371,7 +383,7 @@ const createPublicAppointment = async (req, res) => {
         const patientId = req.body.patientId
             || (await repo_1.repos.patients.findOne({ phone: patientPhone }))?.patientId
             || (await newPatient({
-                fullName: patientName, phone: patientPhone, email: patientEmail || '', gender: gender || 'Other',
+                fullName: patientName, phone: patientPhone, email: patientEmail || '', gender,
                 age: years, dob: `${year - years}-01-01`, emergencyContactName: 'Self', emergencyContactPhone: patientPhone,
                 bloodGroup: 'Unknown', allergies: [], chronicConditions: []
             })).patientId;

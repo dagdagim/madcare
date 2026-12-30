@@ -28,8 +28,12 @@ export interface IPatient {
   emergencyContactPhone: string;
   nationalId?: string;
   bloodGroup?: string;
+  bloodGroupConfirmedAt?: string | null;
+  bloodGroupConfirmedBy?: string | null;
+  heightCm?: number | null;
   allergies: string[];
   chronicConditions: string[];
+  longTermMedicines?: string[];
   previousSurgeries?: string[];
   familyHistory?: string[];
   insuranceProvider?: string;
@@ -54,6 +58,7 @@ export interface IVisit {
   triageLevel?: string;
   calledTo?: string;
   calledAt?: string;
+  skippedAt?: string | null;
   registrationDate: string;
   dischargeDate?: string;
 }
@@ -131,7 +136,7 @@ export interface IConsultation {
 export type Consultation = IConsultation;
 
 export interface IAnalyte { name: string; value: string; unit: string; range: string; flag: string }
-export interface IAnalyteReference { name: string; unit: string; range: string; rangeMale?: string; criticalBelow?: number; criticalAbove?: number }
+export interface IAnalyteReference { name: string; unit: string; range: string; rangeMale?: string; criticalBelow?: number; criticalAbove?: number; choices?: string[]; normal?: string[]; abnormal?: string; words?: boolean; suggestions?: string[]; when?: { name: string; is: string }; required?: boolean }
 
 export interface ILabTestItem {
   testName: string;
@@ -295,6 +300,20 @@ export interface IInvoice {
 }
 export type Invoice = IInvoice;
 
+export interface IChapaPayment {
+  txRef: string;
+  invoiceId: string;
+  amount: number;
+  checkoutUrl?: string;
+  status: 'PENDING' | 'PAID' | 'CANCELLED' | 'REVIEW' | 'REFUNDED';
+  note?: string;
+  reference?: string;
+  paidAt?: string;
+  patientName?: string;
+}
+export interface IChapa { ready: boolean; test: boolean; problem?: string; waiting: { invoiceId: string; amount: number }[]; review: IChapaPayment[] }
+export interface IChapaResult { payment: IChapaPayment; invoice: IInvoice; lastTryFailed: boolean }
+
 export interface IAppointment {
   _id: string;
   appointmentId: string;
@@ -451,7 +470,8 @@ export interface IWardMedicine extends IWardMedicineDraft {
   stoppedAt?: string; stoppedBy?: string; stopReason?: string; safetyAlerts?: ISafetyAlert[]; doses: IDose[]; lastGivenAt?: string;
 }
 export interface IRoomCall { token: string; room: string; calledAt: string }
-export interface IDisplay { calls: IRoomCall[]; waiting: { triage: number; doctor: number; pharmacy: number } }
+export interface IPatientDetails { gender?: string; bloodGroup?: string; heightCm?: number; allergies?: string[]; chronicConditions?: string[]; longTermMedicines?: string[] }
+export interface IDisplay { calls: IRoomCall[]; now: string; onScreen: number; waiting: { triage: number; doctor: number; pharmacy: number } }
 export interface IPatientNumber { ready: boolean; test: boolean; phoneOk: boolean; text: string; last: { status: string; at: string } | null }
 export interface IReminders {
   provider: string; known: boolean; missing: string[]; ready: boolean; date: string; sendsFrom: number; sendsUntil: number; example: string;

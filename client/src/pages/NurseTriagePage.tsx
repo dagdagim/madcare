@@ -4,6 +4,7 @@ import { completeTreatmentApi, getPatientByIdApi, getPendingTreatmentsApi, getQu
 import { Patient, PendingTreatment, Visit } from '../types';
 import { useSocket } from '../context/SocketContext';
 import { CallButton } from '../components/CallButton';
+import { DetailsDraft, detailsToSend, LastingFields, savedHeight } from '../components/LastingDetails';
 import { Token } from '../components/Token';
 import { Loading } from '../components/Loading';
 import { useRows } from '../utils/motion';
@@ -24,9 +25,9 @@ const FIELDS = [
   { key: 'heightCm', label: 'Height', unit: 'cm', min: 30, max: 250, step: 0.5 },
   { key: 'glucose', label: 'Blood sugar', unit: 'mg/dL', min: 10, max: 900, step: 1 }
 ] as const;
-type Form = Record<(typeof FIELDS)[number]['key'], string> & { triageLevel: string; bloodGroup: string; notes: string };
-const BLANK = { ...Object.fromEntries(FIELDS.map(f => [f.key, ''])), triageLevel: '', bloodGroup: '', notes: '' } as Form;
-const num = (v: string) => (v.trim() === '' ? undefined : Number(v));
+type Form = Record<Exclude<(typeof FIELDS)[number]['key'], 'heightCm'>, string> & DetailsDraft & { triageLevel: string; notes: string };
+const BLANK = { ...Object.fromEntries(FIELDS.map(f => [f.key, ''])), heightCm: undefined, triageLevel: '', notes: '' } as Form;
+const num = (v = '') => (v.trim() === '' ? undefined : Number(v));
 
 const toVitals = (f: Form) => {
   const height = num(f.heightCm) ? Number(f.heightCm) / 100 : undefined;
@@ -44,6 +45,7 @@ export const NurseTriagePage: React.FC = () => {
   const [work, setWork] = useState<PendingTreatment[]>([]);
   const [selectedId, setSelectedId] = useState('');
   const [patient, setPatient] = useState<Patient | null>(null);
+  const [returning, setReturning] = useState(false);
   // Keep a separate form per visit so readings can never be saved to the wrong patient.
   const [forms, setForms] = useState<Record<string, Form>>({});
   const [saving, setSaving] = useState('');
@@ -80,15 +82,15 @@ export const NurseTriagePage: React.FC = () => {
     setPatient(null);
     if (!patientId) return;
     let stale = false;
-    getPatientByIdApi(patientId).then(res => !stale && setPatient(res.data.patient)).catch(err => !stale && notify.error(errorText(err, 'The patient’s details could not be loaded.')));
+    getPatientByIdApi(patientId).then(res => { if (!stale) { setPatient(res.data.patient); setReturning(res.data.visits.length > 1); } }).catch(err => !stale && notify.error(errorText(err, 'The patient’s details could not be loaded.')));
     return () => { stale = true; };
   }, [patientId]);
 
   const form = forms[selectedId] || BLANK;
   const set = (changes: Partial<Form>) => setForms(all => ({ ...all, [selectedId]: { ...(all[selectedId] || BLANK), ...changes } }));
-  const vitals = toVitals(form);
+  const height = form.heightCm ?? savedHeight(patient);
+  const vitals = toVitals({ ...form, heightCm: height });
   const flagged = readVitals(vitals as any, patient?.age).filter(r => r.flag);
-  const knownGroup = patient?.bloodGroup && !/pending|unknown/i.test(patient.bloodGroup) ? patient.bloodGroup : '';
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -97,7 +99,7 @@ export const NurseTriagePage: React.FC = () => {
     if (vitals.bpDiastolic! >= vitals.bpSystolic!) return notify.error('The upper blood pressure must be higher than the lower one.');
     setSaving('vitals');
     try {
-      await recordVitalsApi({ visitId: visit.visitId, patientId: visit.patientId, ...vitals, triageLevel: form.triageLevel, bloodGroup: form.bloodGroup || knownGroup || undefined, notes: form.notes });
+      await recordVitalsApi({ visitId: visit.visitId, patientId: visit.patientId, ...vitals, triageLevel: form.triageLevel, bloodGroup: form.bloodGroup || known([patient?.bloodGroup || ''])[0], notes: form.notes, details: detailsToSend({ ...form, heightCm: undefined }) });
       notify.success(`${visit.patientName} is now on the doctor’s list.`);
       setForms(({ [visit.visitId]: _saved, ...rest }) => rest);
       setSelectedId('');
@@ -160,7 +162,7 @@ export const NurseTriagePage: React.FC = () => {
                 <li key={v.visitId}><button onClick={() => setSelectedId(v.visitId)} aria-current={v.visitId === selectedId} className={`w-full text-left px-4 py-3 focus-visible:!outline-offset-[-2px] ${v.visitId === selectedId ? 'bg-brand-50 shadow-[inset_4px_0_0_#11706C]' : 'hover:bg-soft-gray'}`}>
                   <span className="flex justify-between gap-2"><strong className="text-sm">{v.patientName}</strong><span className="hint tabular shrink-0">{waitedFor(v.registrationDate)}</span></span>
                   <span className="block text-xs text-muted-navy">{v.reasonForVisit}</span>
-                  <span className="flex items-center gap-2 text-2xs mt-1"><Token>{v.queueToken}</Token>{v.visitType === 'Emergency' && <strong className="text-rose-800">Emergency</strong>}</span>
+                  <span className="flex items-center gap-2 text-2xs mt-1"><Token>{v.queueToken}</Token>{v.visitType === 'Emergency' && <strong className="text-rose-800">Emergency</strong>}{v.skippedAt && <strong className="text-amber-900">Did not come when called</strong>}</span>
                 </button></li>
               ))}
               {!queue && <li><Loading bare /></li>}
@@ -172,7 +174,7 @@ export const NurseTriagePage: React.FC = () => {
             <form onSubmit={submit} className="card p-4 md:p-5 space-y-5 min-w-0">
               <div className="flex flex-wrap items-start justify-between gap-3">
                 <div><h2 className="text-xl font-bold flex flex-wrap items-center gap-2">{visit.patientName}<Token>{visit.queueToken}</Token></h2><p className="hint">{visit.patientId}{patient ? `, ${patient.age} years, ${patient.gender}` : ''}</p><p className="text-sm mt-1">{visit.reasonForVisit}</p></div>
-                <CallButton key={visit.visitId} visitId={visit.visitId} token={visit.queueToken} />
+                <CallButton key={visit.visitId} visit={visit} onSkipped={async () => { await load(); setSelectedId(''); }} />
                 {known(patient?.allergies).length > 0 && <p className="flex gap-2 text-sm bg-rose-50 text-rose-900 border border-rose-300 rounded-xl px-3 py-2"><AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" /><span><strong>Allergic to</strong> {known(patient?.allergies).join(', ')}</span></p>}
               </div>
 
@@ -193,17 +195,20 @@ export const NurseTriagePage: React.FC = () => {
               <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3">
                 {FIELDS.map(f => (
                   <label key={f.key}><span className="label">{f.label}{f.unit && <span className="font-normal text-muted-navy"> {f.unit}</span>}{'required' in f ? '' : <span className="font-normal text-muted-navy"> (optional)</span>}</span>
-                    <input type="number" inputMode="decimal" className="field text-base font-bold" min={f.min} max={f.max} step={f.step} required={'required' in f} value={form[f.key]} onChange={e => set({ [f.key]: e.target.value })} />
+                    <input type="number" inputMode="decimal" className="field text-base font-bold" min={f.min} max={f.max} step={f.step} required={'required' in f} value={f.key === 'heightCm' ? height : form[f.key]} onChange={e => set({ [f.key]: e.target.value })} />
+                    {f.key === 'heightCm' && form.heightCm === undefined && height && <span className="block hint mt-1">From an earlier visit</span>}
                   </label>
                 ))}
               </div>
               {(flagged.length > 0 || vitals.bmi) && <p className="text-sm">{vitals.bmi ? <span>BMI {vitals.bmi}. </span> : null}{flagged.length > 0 && <span className="text-rose-800 font-bold">Outside the usual range: {flagged.map(r => `${r.label} ${r.value} (${r.flag})`).join(', ')}.</span>}</p>}
 
-              <div className="grid sm:grid-cols-[12rem_minmax(0,1fr)] gap-3">
-                <label><span className="label">Blood group</span><select className="field" value={form.bloodGroup || knownGroup} onChange={e => set({ bloodGroup: e.target.value })}><option value="">Unknown</option>{['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'].map(g => <option key={g}>{g}</option>)}</select></label>
-                <label><span className="label">Nurse’s note</span><input className="field" value={form.notes} onChange={e => set({ notes: e.target.value })} /></label>
-              </div>
-              <div className="flex justify-end"><button className="btn btn-primary" disabled={!!saving} aria-busy={!!saving}>{saving ? 'Saving…' : 'Save and send to doctor'}</button></div>
+              {patient && <fieldset className="rounded-xl border border-border-gray p-3.5">
+                <legend className="px-1.5 font-bold text-sm">Kept for every visit</legend>
+                <p className="hint mb-3">{returning ? 'Filled in from earlier visits. Ask the patient if anything has changed.' : 'Ask once. The next visit starts with these answers.'} Write a comma between two entries.</p>
+                <LastingFields patient={patient} draft={form} onChange={set} />
+              </fieldset>}
+              <label className="block"><span className="label">Nurse’s note for this visit</span><input className="field" value={form.notes} onChange={e => set({ notes: e.target.value })} /></label>
+              <div className="flex justify-end"><button className="btn btn-primary" disabled={!!saving || !patient} aria-busy={!!saving}>{saving ? 'Saving…' : 'Save and send to doctor'}</button></div>
             </form>
           )}
         </ListDetail>

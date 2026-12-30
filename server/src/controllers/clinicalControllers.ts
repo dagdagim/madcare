@@ -3,15 +3,15 @@ import { AuthRequest } from '../middleware/auth';
 import { localDate } from '../config/hospitalTime';
 import { atLeast, createNumbered, not, oneOf, plus, Repo, repos } from '../config/repo';
 import { checkPrescription, SafetyAlert } from '../services/prescriptionSafety';
-import { analytesFor, flagFor } from '../services/labReference';
+import { analytesFor, askedFor, flagFor, readingFor } from '../services/labReference';
+import { closeChapaLink } from '../services/chapa';
+import { confirmBloodGroup } from '../services/patientDetails';
+import { wrongSexTests } from '../services/sexCheck';
+import { HttpError } from '../config/httpError';
 import { emitEvent } from '../sockets/socketHandler';
 import { recordAudit } from './apiControllers';
 
-export class HttpError extends Error {
-  constructor(public status: number, message: string, public extra: object = {}) {
-    super(message);
-  }
-}
+export { HttpError };
 
 export const handler = (fn: (req: AuthRequest, res: Response) => Promise<any>) => async (req: AuthRequest, res: Response) => {
   try {
@@ -31,6 +31,11 @@ export const findBy = async (repo: Repo, field: string, id: string, label: strin
   return doc;
 };
 
+const refuseWrongSex = async (patientId: string, names: string[]) => {
+  const problem = wrongSexTests(names, (await repos.patients.findOne({ patientId }))?.gender);
+  if (problem) throw new HttpError(409, problem);
+};
+
 const getOpenVisit = async (visitId: string) => {
   const visit = await repos.visits.findOne({ visitId });
   if (!visit) throw new HttpError(404, 'Visit not found');
@@ -42,7 +47,7 @@ const getOpenVisit = async (visitId: string) => {
 const moveVisit = async (visitId: string, status: string, message: string) => {
   const visit = await repos.visits.findOne({ visitId });
   if (visit && !['ADMITTED', 'DISCHARGED'].includes(visit.status)) {
-    await repos.visits.updateOne({ visitId }, { status });
+    await repos.visits.updateOne({ visitId }, { status, skippedAt: null });
   }
   emitEvent('queue-update', { visitId, status, message });
 };
@@ -231,6 +236,7 @@ export const createLabOrder = handler(async (req, res) => {
   const visit = await getOpenVisit(visitId);
   const tests = (req.body.tests || []).filter((t: any) => text(t?.testName)).map((t: any) => ({ testName: text(t.testName), price: Math.max(0, Number(t.price) || 0), status: 'PENDING' }));
   if (!tests.length) throw new HttpError(400, 'Choose at least one test.');
+  await refuseWrongSex(visit.patientId, tests.map((t: any) => t.testName));
 
   const totalPrice = tests.reduce((sum: number, t: any) => sum + t.price, 0);
   const order = await createNumbered(repos.labOrders, 'orderId', 'LAB', 322, {
@@ -249,6 +255,7 @@ export const createRadiologyOrder = handler(async (req, res) => {
   const { visitId, modality, bodyPart, indication } = req.body;
   const visit = await getOpenVisit(visitId);
   if (!text(modality) || !text(bodyPart)) throw new HttpError(400, 'Choose the scan type and body area.');
+  await refuseWrongSex(visit.patientId, [text(bodyPart)]);
   const price = Math.max(0, Number(req.body.price) || 0);
   const order = await createNumbered(repos.radiologyOrders, 'orderId', 'RAD', 110, {
     visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user!.id, doctorName: req.user!.name,
@@ -269,25 +276,37 @@ export const submitLabResults = handler(async (req, res) => {
   const results: any[] = req.body.tests || [];
   const patient = await repos.patients.findOne({ patientId: order.patientId });
   const critical: string[] = [];
+  const wrong: string[] = [];
 
   const tests = order.tests.map((t: any) => {
     const r = results.find(x => x.testName === t.testName) || {};
     const reference = analytesFor(t.testName);
     // Flags come from the numbers, not from the browser. The lab's own range is used when it was changed.
-    const analytes = (Array.isArray(r.analytes) ? r.analytes : []).filter((a: any) => text(a?.value)).map((a: any) => {
+    const typed = (Array.isArray(r.analytes) ? r.analytes : []).filter((a: any) => text(a?.value));
+    const asked = askedFor(reference, name => text(typed.find((a: any) => a.name === name)?.value));
+    const sent = typed.filter((a: any) => asked.some(x => x.name === a.name) || !reference.some(x => x.name === a.name));
+    if (sent.length) asked.filter(x => x.required && !sent.some((a: any) => a.name === x.name)).forEach(x => wrong.push(`${t.testName}: ${x.name}`));
+    const analytes = sent.map((a: any) => {
       const known = reference.find(x => x.name === a.name);
-      const range = text(a.range), value = text(a.value);
-      const flag = flagFor(value, range, known);
+      const value = text(a.value);
+      if (known?.choices && !known.choices.includes(value)) wrong.push(`${t.testName}: ${known.name}`);
+      const range = known && (known.choices || known.words || !known.range) ? known.range : text(a.range);
+      const flag = readingFor(value, range, known);
       const unit = known?.unit ?? text(a.unit);
       if (flag.startsWith('Critical')) critical.push(`${a.name} ${value} ${unit}`.trim());
       return { name: text(a.name), value, unit, range, flag };
     });
     if (analytes.length) {
       const flags = analytes.map((a: any) => a.flag);
-      const worst = flags.find((f: string) => f.startsWith('Critical')) || flags.find((f: string) => f === 'High' || f === 'Low') || (flags.every(Boolean) ? 'Normal' : '');
-      return { testName: t.testName, price: t.price, status: 'COMPLETED', analytes, flag: worst, resultValue: analytes.map((a: any) => `${a.name} ${a.value}${a.unit ? ` ${a.unit}` : ''}`).join(', '), referenceRange: '', unit: '' };
+      const fine = (f: string) => f === 'Normal' || f === 'Negative';
+      // Words and answers without a normal one, such as a blood group, cannot make a test normal or abnormal.
+      const read = analytes.filter((a: any) => a.flag || !reference.some(x => x.name === a.name && (x.choices || x.words))).map((a: any) => a.flag);
+      const worst = flags.find((f: string) => f.startsWith('Critical')) || flags.find((f: string) => f && !fine(f))
+        || (!read.length || !read.every(Boolean) ? '' : read.every((f: string) => f === 'Negative') ? 'Negative' : 'Normal');
+      return { testName: t.testName, price: t.price, status: 'COMPLETED', analytes, flag: worst, resultValue: analytes.map((a: any) => `${a.name === 'Result' ? '' : `${a.name} `}${a.value}${a.unit ? ` ${a.unit}` : ''}`).join(', '), referenceRange: '', unit: '' };
     }
-    const value = text(r.resultValue), range = text(r.referenceRange ?? t.referenceRange);
+    // A test with a list of answers is never saved as free text.
+    const value = reference.some(x => x.choices) ? '' : text(r.resultValue), range = text(r.referenceRange ?? t.referenceRange);
     // A single number is only checked against critical limits when the test measures one thing.
     const flag = flagFor(value, range, reference.length === 1 ? reference[0] : {}) || text(r.flag);
     if (flag.startsWith('Critical')) critical.push(`${t.testName} ${value}`);
@@ -295,6 +314,14 @@ export const submitLabResults = handler(async (req, res) => {
   });
   const empty = tests.filter((t: any) => !t.resultValue).map((t: any) => t.testName);
   if (empty.length) throw new HttpError(400, `Enter a result for: ${empty.join(', ')}.`);
+  if (wrong.length) throw new HttpError(400, `Choose an answer for: ${wrong.join(', ')}.`);
+
+  for (const t of tests.filter((x: any) => /blood group/i.test(x.testName) && x.analytes?.length)) {
+    const warning = patient && await confirmBloodGroup(req, patient, t.analytes[0].value);
+    if (!warning) continue;
+    t.flag = t.analytes[0].flag = 'Does not match';
+    critical.push(warning);
+  }
 
   const updated = await repos.labOrders.updateOne({ orderId: order.orderId }, {
     tests, critical, orderStatus: 'COMPLETED', labTechnicianName: req.user!.name, completedAt: new Date(), ...(text(req.body.comments) ? { comments: text(req.body.comments) } : {})
@@ -356,13 +383,14 @@ const findMedicine = (medicines: any[], name: string) => {
   return medicines.find(m => m.name.trim().toLowerCase() === wanted);
 };
 
-/** Medicines from earlier prescriptions whose course has not ended yet. */
+/** Medicines from earlier prescriptions whose course has not ended yet, and the ones the patient always takes. */
 export const activeMedicines = async (patientId: string): Promise<string[]> => {
   const previous = await repos.prescriptions.find({ patientId, status: not('CANCELLED') });
   const names = previous.flatMap(rx => (rx.items || [])
     .filter((i: any) => new Date(rx.createdAt).getTime() + (Number(i.durationDays) || 0) * 86400000 > Date.now())
     .map((i: any) => i.medicineName));
-  return [...new Set<string>(names)];
+  const always = (await repos.patients.findOne({ patientId }))?.longTermMedicines || [];
+  return [...new Set<string>([...names, ...always])];
 };
 
 const reviewItems = async (patientId: string, rawItems: any[]) => {
@@ -390,6 +418,68 @@ export const previewPrescription = handler(async (req, res) => {
   return res.json({ items, alerts, activeMedicines: active });
 });
 
+const fromStock = (i: any) => i.fulfilment !== 'EXTERNAL';
+/** Medicines that the pharmacy gives but that have no price. They cannot be billed, so they cannot be given either. */
+const unpriced = (items: any[]): string[] => items.filter(i => fromStock(i) && !(i.unitPrice > 0)).map(i => i.medicineName);
+
+const medicineBill = (items: any[]) => {
+  const lines = items.filter(fromStock).map(i => ({
+    description: `Medicine: ${i.medicineName}`, category: 'Pharmacy', quantity: i.quantity, unitPrice: i.unitPrice, totalPrice: Number((i.quantity * i.unitPrice).toFixed(2))
+  }));
+  // Only a prescription that is bought outside has nothing to pay here.
+  return { lines, totalPrice: Number(lines.reduce((sum, l) => sum + l.totalPrice, 0).toFixed(2)), paymentStatus: lines.length ? 'UNPAID' : 'EXEMPT' };
+};
+
+/** Changes what the pharmacy gives and keeps the bill in step. Not possible once the patient has started to pay. */
+const billAgain = async (rx: any, items: any[]) => {
+  const { lines, totalPrice, paymentStatus } = medicineBill(items);
+  const invoice = await repos.invoices.findOne({ orderId: rx.prescriptionId, paymentStatus: not('CANCELLED') });
+  if (rx.paymentStatus === 'PAID' || invoice?.paidAmount > 0) throw new HttpError(409, 'The patient has already paid for this prescription. Ask the doctor for a new one.');
+  if (invoice) {
+    await stopChapaLink(invoice.invoiceId);
+    // The bill changes first, so a payment of the old amount is refused from here on.
+    const changed = await repos.invoices.updateOne({ invoiceId: invoice.invoiceId, paidAmount: 0 }, { items: lines, subtotal: totalPrice, patientAmount: totalPrice });
+    if (!changed) throw new HttpError(409, 'The patient is paying this bill now. Open the prescription again.');
+  }
+  const saved = await repos.prescriptions.updateOne({ prescriptionId: rx.prescriptionId, status: 'PENDING', paymentStatus: not('PAID') }, { items, totalPrice, paymentStatus });
+  if (!saved) throw new HttpError(409, 'This prescription has just changed. Open it again.');
+  if (!invoice && !unpriced(items).length) await createOrderInvoice({ ...rx, orderId: rx.prescriptionId }, lines);
+  emitEvent('queue-update', { visitId: rx.visitId, message: `The bill for ${rx.prescriptionId} is ${totalPrice} ETB` });
+  return saved;
+};
+
+/** The pharmacy or an administrator sets the price. Prescriptions that waited for it get their bill now; others keep the price they had. */
+export const setMedicinePrice = handler(async (req, res) => {
+  const medicine = await findBy(repos.medicines, 'name', req.params.id, 'Medicine');
+  const sellingPrice = Math.round(Number(req.body.sellingPrice) * 100) / 100;
+  if (!(sellingPrice > 0)) throw new HttpError(400, 'Enter a price above 0 ETB.');
+  const updated = await repos.medicines.updateOne({ _id: medicine._id }, { sellingPrice });
+  await recordAudit(req, 'CHANGE_MEDICINE_PRICE', `${medicine.name}: ${medicine.sellingPrice} → ${sellingPrice} ETB`);
+  for (const rx of await repos.prescriptions.find({ status: 'PENDING', paymentStatus: not('PAID') })) {
+    const waits = (i: any) => fromStock(i) && !(i.unitPrice > 0) && findMedicine([updated], i.medicineName);
+    if (rx.items.some(waits)) await billAgain(rx, rx.items.map((i: any) => (waits(i) ? { ...i, unitPrice: sellingPrice } : i)));
+  }
+  return res.json(updated);
+});
+
+/** Medicines that were to be bought outside, but are in our stock now, are given and billed here. */
+export const giveFromStock = handler(async (req, res) => {
+  const rx = await findBy(repos.prescriptions, 'prescriptionId', req.params.id, 'Prescription');
+  if (rx.status !== 'PENDING') throw new HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
+  const medicines = await repos.medicines.find();
+  const moved: string[] = [];
+  const items = rx.items.map((i: any) => {
+    const stock = fromStock(i) ? undefined : findMedicine(medicines, i.medicineName);
+    if (!stock || stock.stockQuantity < i.quantity || !(stock.sellingPrice > 0)) return i;
+    moved.push(i.medicineName);
+    return { ...i, fulfilment: 'HOSPITAL', unitPrice: stock.sellingPrice };
+  });
+  if (!moved.length) throw new HttpError(409, 'These medicines are not in stock. Add them to the stock list with a price first.');
+  const saved = await billAgain(rx, items);
+  await recordAudit(req, 'GIVE_FROM_STOCK', `${rx.prescriptionId}: ${moved.join(', ')} from our stock, bill ${saved.totalPrice} ETB`, rx.patientId);
+  return res.json(saved);
+});
+
 export const createPrescription = handler(async (req, res) => {
   const visit = await getOpenVisit(req.body.visitId);
   const { items, alerts } = await reviewItems(visit.patientId, req.body.items);
@@ -404,17 +494,14 @@ export const createPrescription = handler(async (req, res) => {
     throw new HttpError(422, 'Change the prescription or write why it is safe to continue.', { alerts });
   }
 
-  const billable = items.filter(i => i.fulfilment === 'HOSPITAL');
-  const totalPrice = billable.reduce((sum, i) => sum + i.quantity * i.unitPrice, 0);
+  const { lines, totalPrice, paymentStatus } = medicineBill(items);
   const note = await repos.consultations.findOne({ visitId: visit.visitId });
   const prescription = await createNumbered(repos.prescriptions, 'prescriptionId', 'RX', 822, {
     visitId: visit.visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user!.id, doctorName: req.user!.name,
-    items: items.map(({ inStock, ...item }) => item), totalPrice, status: 'PENDING', paymentStatus: totalPrice ? 'UNPAID' : 'EXEMPT',
+    items: items.map(({ inStock, ...item }) => item), totalPrice, status: 'PENDING', paymentStatus,
     diagnosis: note?.primaryDiagnosis || '', notesToPharmacist: text(req.body.notesToPharmacist), safetyAlerts: alerts, overrideReason, createdAt: new Date()
   });
-  await createOrderInvoice({ ...prescription, orderId: prescription.prescriptionId }, billable.map(i => ({
-    description: `Medicine: ${i.medicineName}`, category: 'Pharmacy', quantity: i.quantity, unitPrice: i.unitPrice, totalPrice: i.quantity * i.unitPrice
-  })));
+  if (!unpriced(items).length) await createOrderInvoice({ ...prescription, orderId: prescription.prescriptionId }, lines);
 
   emitEvent('pharmacy-rx-new', { prescription }, 'pharmacy-room');
   emitEvent('queue-update', { visitId: visit.visitId, status: visit.status, message: `Prescription ${prescription.prescriptionId} written for ${visit.patientName}` });
@@ -429,6 +516,7 @@ export const cancelPrescription = handler(async (req, res) => {
   if (rx.paymentStatus === 'PAID' || (invoice?.paidAmount || 0) > 0) throw new HttpError(409, 'The patient has already paid. Ask the cashier to refund it first.');
   const reason = text(req.body.reason);
   if (!reason) throw new HttpError(400, 'Write a reason for cancelling.');
+  if (invoice) await stopChapaLink(invoice.invoiceId);
   const updated = await repos.prescriptions.updateOne({ prescriptionId: rx.prescriptionId }, { status: 'CANCELLED', cancelReason: reason });
   if (invoice) await repos.invoices.updateOne({ invoiceId: invoice.invoiceId }, { paymentStatus: 'CANCELLED' });
   emitEvent('queue-update', { visitId: rx.visitId, message: `Prescription ${rx.prescriptionId} cancelled` });
@@ -443,6 +531,8 @@ const takeStock = async (medicine: any, quantity: number): Promise<boolean> =>
 export const dispensePrescription = handler(async (req, res) => {
   const rx = await findBy(repos.prescriptions, 'prescriptionId', req.params.id, 'Prescription');
   if (rx.status !== 'PENDING') throw new HttpError(409, `This prescription is already ${rx.status.toLowerCase()}.`);
+  const noPrice = unpriced(rx.items);
+  if (noPrice.length) throw new HttpError(409, `Set a price first: ${noPrice.join(', ')}.`);
   if (rx.paymentStatus === 'UNPAID') throw new HttpError(402, 'The medicine bill has not been paid yet.');
 
   const medicines = await repos.medicines.find();
@@ -481,7 +571,7 @@ export const dispensePrescription = handler(async (req, res) => {
 const hasCategory = (invoice: any, category: string) => (invoice.items || []).some((i: any) => i.category === category);
 
 /** A paid bill unlocks only what it paid for. */
-const releasePaidServices = async (invoice: any) => {
+export const releasePaidServices = async (invoice: any) => {
   const { orderId, visitId, patientId, patientName } = invoice;
   // Bills created before orders were linked fall back to the same visit and the same department.
   const scope = orderId ? null : visitId ? { visitId, paymentStatus: 'UNPAID' } : null;
@@ -517,18 +607,26 @@ const releasePaidServices = async (invoice: any) => {
   emitEvent('queue-update', { visitId, message: `Bill ${invoice.invoiceId} paid for ${patientName}` });
 };
 
+/** Before a bill is paid another way or cancelled, so the patient does not pay for it a second time on the phone. */
+const stopChapaLink = async (invoiceId: string) => {
+  if (await closeChapaLink(invoiceId) === 'PAID') throw new HttpError(409, 'The patient has just paid with Chapa. Open the bill again in a minute.');
+};
+
 const takePayment = async (req: AuthRequest, invoice: any, amount: number, paymentMethod: string) => {
   if (['PAID', 'CANCELLED'].includes(invoice.paymentStatus)) throw new HttpError(409, `This bill is already ${invoice.paymentStatus.toLowerCase()}.`);
   const balance = Number((invoice.patientAmount - (invoice.paidAmount || 0)).toFixed(2));
   if (!Number.isFinite(amount) || amount <= 0) throw new HttpError(400, 'Enter the amount received.');
   if (amount > balance) throw new HttpError(400, `The amount is more than the ${balance} ETB still owed.`);
 
+  await stopChapaLink(invoice.invoiceId);
   const paidAmount = Number(((invoice.paidAmount || 0) + amount).toFixed(2));
   const isPaid = paidAmount >= invoice.patientAmount;
-  const updated = await repos.invoices.updateOne({ invoiceId: invoice.invoiceId }, {
+  // Saved only if nobody else took a payment meanwhile, or that payment would be lost.
+  const updated = await repos.invoices.updateOne({ invoiceId: invoice.invoiceId, paidAmount: invoice.paidAmount || 0, paymentStatus: invoice.paymentStatus }, {
     paidAmount, paymentMethod: paymentMethod || 'Cash', cashierName: req.user!.name, paidAt: new Date(),
     paymentStatus: isPaid ? 'PAID' : 'PARTIAL', ...(isPaid ? { receiptId: invoice.invoiceId.replace('INV-', 'REC-') } : {})
   });
+  if (!updated) throw new HttpError(409, 'Another payment was just taken for this bill. Open it again.');
   if (isPaid) await releasePaidServices(updated);
   await recordAudit(req, 'PROCESS_PAYMENT', `Received ${amount} ETB via ${paymentMethod || 'Cash'} for ${invoice.invoiceId}`, invoice.patientId);
   return updated;

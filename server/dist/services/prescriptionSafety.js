@@ -1,6 +1,13 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.checkPrescription = void 0;
+/**
+ * Prescription safety checks: allergies, interactions, duplicates, conditions, age and daily maximums.
+ *
+ * This is a short list of common, well-established problems. It is NOT a full drug database and
+ * must be reviewed by the hospital's pharmacist. "high" alerts need a written reason to continue.
+ */
+const sexCheck_1 = require("./sexCheck");
 const GROUPS = {
     penicillin: ['penicillin', 'amoxicillin', 'ampicillin', 'cloxacillin', 'flucloxacillin', 'augmentin', 'clavulan', 'piperacillin'],
     cephalosporin: ['ceftriaxone', 'cefrtiaxone', 'cefixime', 'cephalexin', 'cefalexin', 'cefuroxime', 'cefotaxime', 'ceftazidime', 'cefazolin', 'cefpodoxime'],
@@ -122,6 +129,9 @@ const checkPrescription = (items, patient, currentMedicines = []) => {
                 add({ severity: 'caution', type: 'allergy', medicines: [name], message: `Patient is allergic to ${allergy}. Cross-reaction with ${name} is uncommon but possible. Ask how severe the reaction was.` });
             }
         }
+        const sex = (0, sexCheck_1.wrongSexMedicine)(name, patient.gender);
+        if (sex)
+            add({ ...sex, type: 'sex', medicines: [name] });
         for (const [words, group, severity, text] of CONDITIONS) {
             if (groups.includes(group) && has(conditions, words))
                 add({ severity, type: 'condition', medicines: [name], message: `${name} ${text}` });

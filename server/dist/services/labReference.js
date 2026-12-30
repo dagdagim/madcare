@@ -1,8 +1,62 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.flagFor = exports.readRange = exports.readNumber = exports.analytesFor = exports.LAB_REFERENCE = void 0;
+exports.readingFor = exports.flagFor = exports.askedFor = exports.readRange = exports.readNumber = exports.analytesFor = exports.LAB_REFERENCE = void 0;
+const pick = (name, choices, range = '', extra = {}) => ({ name, unit: '', range, choices, ...extra });
+const words = (name, extra = {}) => ({ name, unit: '', range: '', words: true, ...extra });
+const NEGATIVE = [pick('Result', ['Negative', 'Positive'], 'Negative')];
+const REACTIVE = pick('Result', ['Non-reactive', 'Reactive'], 'Non-reactive');
+const PLUSES = ['Negative', 'Trace', '1+', '2+', '3+', '4+'];
+const AMOUNT = ['None', 'Few', 'Moderate', 'Many'];
+const TITRES = ['Non-reactive', '1:20', '1:40', '1:80', '1:160', '1:320', '1:640'];
+const positive = { when: { name: 'Result', is: 'Positive' }, required: true };
+const grown = (is) => [
+    words('Organism', { when: { name: 'Result', is }, required: true }),
+    words('Sensitive to', { when: { name: 'Result', is } }), words('Resistant to', { when: { name: 'Result', is } })
+];
 const GLUCOSE = { unit: 'mg/dL', criticalBelow: 50, criticalAbove: 450 };
 exports.LAB_REFERENCE = [
+    { match: /malaria.*(antigen|rdt)|(rapid|rdt).*malaria/i, analytes: [...NEGATIVE,
+            pick('Species', ['P. falciparum', 'P. vivax', 'P. falciparum and another species', 'Another species, not P. falciparum'], '', positive)
+        ] },
+    { match: /malaria/i, analytes: [...NEGATIVE,
+            pick('Species', ['P. falciparum', 'P. vivax', 'P. falciparum and P. vivax', 'P. malariae', 'P. ovale', 'Not identified'], '', positive),
+            { name: 'Parasite density', unit: 'per µL', range: '', when: positive.when }
+        ] },
+    { match: /blood group/i, analytes: [pick('Result', ['A+', 'A-', 'B+', 'B-', 'AB+', 'AB-', 'O+', 'O-'])] },
+    { match: /widal/i, analytes: [
+            pick('S. typhi O', TITRES, 'Below 1:80', { normal: TITRES.slice(0, 3), abnormal: 'High' }), pick('S. typhi H', TITRES, 'Below 1:160', { normal: TITRES.slice(0, 4), abnormal: 'High' })
+        ] },
+    { match: /peripheral blood film|\bpbf\b/i, analytes: [pick('Result', ['Normal', 'Abnormal'], 'Normal'), words('What was seen', { when: { name: 'Result', is: 'Abnormal' }, required: true })] },
+    { match: /urinalysis/i, analytes: [
+            pick('Colour', ['Pale yellow', 'Yellow', 'Dark yellow', 'Orange', 'Red', 'Brown'], 'Yellow', { normal: ['Pale yellow', 'Yellow', 'Dark yellow'] }),
+            pick('Appearance', ['Clear', 'Slightly cloudy', 'Cloudy'], 'Clear'),
+            { name: 'pH', unit: '', range: '4.5 - 8' }, { name: 'Specific gravity', unit: '', range: '1.005 - 1.03' },
+            ...['Protein', 'Glucose', 'Ketones', 'Blood', 'Leucocytes'].map(name => pick(name, PLUSES, 'Negative')),
+            pick('Nitrite', ['Negative', 'Positive'], 'Negative'), pick('Bilirubin', ['Negative', '1+', '2+', '3+'], 'Negative'), pick('Urobilinogen', ['Normal', 'Raised'], 'Normal'),
+            pick('White cells per field', ['0 - 5', '6 - 10', '11 - 20', '21 - 50', 'Over 50'], '0 - 5', { abnormal: 'High' }), pick('Red cells per field', ['0 - 2', '3 - 10', '11 - 20', '21 - 50', 'Over 50'], '0 - 2', { abnormal: 'High' }),
+            pick('Epithelial cells', AMOUNT), pick('Bacteria', AMOUNT, 'None'), words('Casts, crystals or other')
+        ] },
+    { match: /urine culture/i, analytes: [
+            pick('Result', ['No growth', 'No significant growth', 'Mixed growth, repeat the sample', 'Growth'], 'No growth', { normal: ['No growth', 'No significant growth'] }),
+            pick('Colony count, CFU/mL', ['Under 10,000', '10,000 to 100,000', 'Over 100,000'], '', { when: { name: 'Result', is: 'Growth' } }), ...grown('Growth')
+        ] },
+    { match: /culture/i, analytes: [pick('Result', ['No growth', 'Normal flora only', 'Growth'], 'Normal flora only', { normal: ['No growth', 'Normal flora only'] }), ...grown('Growth')] },
+    // A pregnancy is not an abnormal result, so no answer is marked.
+    { match: /pregnancy|\bhcg\b/i, analytes: [pick('Result', ['Negative', 'Positive'])] },
+    { match: /stool examination/i, analytes: [
+            pick('Consistency', ['Formed', 'Soft', 'Loose', 'Watery'], 'Formed or soft', { normal: ['Formed', 'Soft'] }), pick('Blood or mucus', ['None', 'Mucus', 'Blood', 'Blood and mucus'], 'None'), pick('Pus cells', AMOUNT, 'None'),
+            pick('Ova and parasites', ['None seen', 'Seen'], 'None seen', { abnormal: 'Positive', required: true }),
+            words('Which ones', { when: { name: 'Ova and parasites', is: 'Seen' }, required: true, suggestions: ['Entamoeba histolytica trophozoites', 'Entamoeba histolytica/dispar cysts', 'Giardia lamblia', 'Ascaris lumbricoides', 'Hookworm', 'Trichuris trichiura', 'Schistosoma mansoni', 'Hymenolepis nana', 'Taenia species', 'Strongyloides stercoralis', 'Enterobius vermicularis'] })
+        ] },
+    { match: /pylori|occult blood|\bfobt\b|strep a\b/i, analytes: NEGATIVE },
+    { match: /hepatitis|hbsag|\bhcv\b|\bhiv\b/i, analytes: [REACTIVE] },
+    { match: /syphilis|vdrl|\brpr\b/i, analytes: [REACTIVE, pick('Titre', ['1:1', '1:2', '1:4', '1:8', '1:16', '1:32', '1:64', 'Over 1:64'], '', { when: { name: 'Result', is: 'Reactive' } })] },
+    { match: /\bafb\b/i, analytes: [pick('Result', ['No AFB seen', 'Scanty', '1+', '2+', '3+'], 'No AFB seen', { abnormal: 'Positive' })] },
+    { match: /gram stain/i, analytes: [
+            pick('Organisms', ['None seen', 'Seen'], 'None seen', { abnormal: 'Positive', required: true }),
+            words('Which ones', { when: { name: 'Organisms', is: 'Seen' }, required: true, suggestions: ['Gram-positive cocci in clusters', 'Gram-positive cocci in chains', 'Gram-positive cocci in pairs', 'Gram-positive rods', 'Gram-negative rods', 'Gram-negative cocci in pairs', 'Yeast cells'] }),
+            pick('White cells', AMOUNT, 'None')
+        ] },
     { match: /complete blood count|\bcbc\b/i, analytes: [
             { name: 'White cells', unit: '×10³/µL', range: '4 - 10', criticalBelow: 1, criticalAbove: 50 },
             { name: 'Haemoglobin', unit: 'g/dL', range: '12 - 16', rangeMale: '13 - 17', criticalBelow: 7, criticalAbove: 22 },
@@ -31,7 +85,7 @@ exports.LAB_REFERENCE = [
             { name: 'Chloride', unit: 'mmol/L', range: '98 - 107' }
         ] },
     { match: /uric acid/i, analytes: [{ name: 'Uric acid', unit: 'mg/dL', range: '2.4 - 6', rangeMale: '3.4 - 7' }] },
-    { match: /calcium/i, analytes: [{ name: 'Calcium, total', unit: 'mg/dL', range: '8.5 - 10.5', criticalBelow: 7, criticalAbove: 13 }] },
+    { match: /calcium/i, analytes: [{ name: 'Calcium, total', unit: 'mg/dL', range: '8.5 - 10.5', criticalBelow: 7, criticalAbove: 13 }, { name: 'Calcium, ionized', unit: 'mmol/L', range: '1.12 - 1.32', criticalBelow: 0.8, criticalAbove: 1.5 }] },
     { match: /c-reactive|\bcrp\b/i, analytes: [{ name: 'CRP', unit: 'mg/L', range: '0 - 5' }] },
     { match: /rheumatoid factor/i, analytes: [{ name: 'Rheumatoid factor', unit: 'IU/mL', range: '0 - 14' }] }
 ];
@@ -56,6 +110,9 @@ const readRange = (range) => {
     return over ? { low: toNumber(over[1]) } : null;
 };
 exports.readRange = readRange;
+/** Only the parts that fit the answers so far: the species is asked after a positive malaria film, not after a negative one. */
+const askedFor = (parts, answer) => parts.filter(p => !p.when || answer(p.when.name) === p.when.is);
+exports.askedFor = askedFor;
 /** Empty when the value or the range cannot be compared. */
 const flagFor = (value, range, limits = {}) => {
     const n = (0, exports.readNumber)(value);
@@ -75,3 +132,16 @@ const flagFor = (value, range, limits = {}) => {
     return 'Normal';
 };
 exports.flagFor = flagFor;
+/** The reading of one part of a test. Words, and answers of which none is abnormal, have no reading. */
+const readingFor = (value, range, part = {}) => {
+    if (part.words)
+        return '';
+    if (!part.choices)
+        return (0, exports.flagFor)(value, range, part);
+    if (!part.range || !part.choices.includes(value))
+        return '';
+    if ((part.normal || [part.range]).includes(value))
+        return /^(negative|non-reactive)$/i.test(value) ? 'Negative' : 'Normal';
+    return part.abnormal || (/^(positive|reactive)$/i.test(value) ? value : 'Abnormal');
+};
+exports.readingFor = readingFor;

@@ -26,9 +26,9 @@ const rank = (v: Visit) => {
   return i === -1 ? TRIAGE_LEVELS.length : i;
 };
 
-/** Sickest first, then whoever has waited longest. */
+/** Sickest first, then whoever has waited longest. Someone who did not come when called waits behind the others of the same urgency. */
 export const byPriority = (a: Visit, b: Visit) =>
-  rank(a) - rank(b) || new Date(a.registrationDate).getTime() - new Date(b.registrationDate).getTime();
+  rank(a) - rank(b) || Number(!!a.skippedAt) - Number(!!b.skippedAt) || new Date(a.registrationDate).getTime() - new Date(b.registrationDate).getTime();
 
 export const waitedFor = (since: string | Date): string => {
   const minutes = Math.max(0, Math.round((Date.now() - new Date(since).getTime()) / 60000));

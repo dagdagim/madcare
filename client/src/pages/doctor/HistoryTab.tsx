@@ -1,5 +1,10 @@
-import React from 'react';
-import { RotateCcw } from 'lucide-react';
+import React, { useState } from 'react';
+import { Pencil, RotateCcw } from 'lucide-react';
+import { savePatientDetailsApi } from '../../services/api';
+import { DetailsDraft, detailsToSend, LastingFields } from '../../components/LastingDetails';
+import { Modal } from '../../components/Modal';
+import { bloodGroupOf } from '../../clinical/pathway';
+import { errorText, notify } from '../../utils/notify';
 import { PatientChart, PrescriptionItem } from '../../types';
 import { StatusBadge } from '../../components/StatusBadge';
 import { directions, FREQUENCIES, quantityFor } from '../../clinical/directions';
@@ -19,17 +24,46 @@ const toDraftItem = (item: PrescriptionItem): PrescriptionItem => {
   return { ...base, quantity: quantityFor(base) };
 };
 
-export const HistoryTab: React.FC<{ chart: PatientChart; currentVisitId: string; canRepeat: boolean; onRepeat: (items: PrescriptionItem[]) => void }> = ({ chart, currentVisitId, canRepeat, onRepeat }) => {
+export const HistoryTab: React.FC<{ chart: PatientChart; currentVisitId: string; canRepeat: boolean; onRepeat: (items: PrescriptionItem[]) => void; onChange: () => Promise<void> }> = ({ chart, currentVisitId, canRepeat, onRepeat, onChange }) => {
+  const [draft, setDraft] = useState<DetailsDraft | null>(null);
+  const [saving, setSaving] = useState(false);
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setSaving(true);
+    try {
+      await savePatientDetailsApi(chart.patient.patientId, detailsToSend(draft!));
+      await onChange();
+      setDraft(null);
+      notify.success('Saved. The next visit starts with these details.');
+    } catch (err) {
+      notify.error(errorText(err, 'The details were not saved.'));
+    } finally {
+      setSaving(false);
+    }
+  };
   const { patient } = chart;
   const past = chart.visits.filter(v => v.visitId !== currentVisitId);
   return (
     <div className="space-y-4">
-      <section className="card p-4 md:p-5 grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <section className="card p-4 md:p-5 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-bold">Kept for every visit</h2><button className="btn btn-sm btn-quiet" onClick={() => setDraft({})}><Pencil className="w-4 h-4" />Update</button></div>
+        <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <List title="Sex" values={[patient.gender]} />
+        <List title="Blood group" values={[bloodGroupOf(patient.bloodGroup) + (patient.bloodGroupConfirmedAt ? `, tested here ${niceDate(patient.bloodGroupConfirmedAt)}` : '')]} />
+        <List title="Height" values={patient.heightCm ? [`${patient.heightCm} cm`] : []} />
         <List title="Allergies" values={patient.allergies} />
         <List title="Long-term conditions" values={patient.chronicConditions} />
         <List title="Surgeries" values={patient.previousSurgeries} />
+        <List title="Medicines taken every day" values={patient.longTermMedicines} />
         <List title="Family history" values={patient.familyHistory} />
+        </div>
       </section>
+      {draft && <Modal wide title="Details kept for every visit" onClose={() => setDraft(null)} footer={<><button className="btn btn-quiet" onClick={() => setDraft(null)}>Cancel</button><button className="btn btn-primary" form="details" disabled={saving} aria-busy={saving}>Save details</button></>}>
+        <form id="details" onSubmit={save} className="space-y-3">
+          <LastingFields patient={patient} draft={draft} onChange={c => setDraft(d => ({ ...d, ...c }))} mayChangeGroup />
+          <label className="block sm:w-1/2 sm:pr-1.5"><span className="label">Height, cm</span><input type="number" min="30" max="250" step="0.5" className="field" value={draft.heightCm ?? patient.heightCm ?? ''} onChange={e => setDraft(d => ({ ...d, heightCm: e.target.value }))} /></label>
+          <p className="hint">Write a comma between two entries.</p>
+        </form></Modal>}
       {past.length === 0 && <p className="card p-6 text-sm text-center text-muted-navy">This is the patient’s first visit.</p>}
       {past.map(v => {
         const note = chart.notes.find(n => n.visitId === v.visitId);

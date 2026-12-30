@@ -15,6 +15,20 @@
       "when": 1798638707367,
       "tag": "0001_accounts",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1798650773971,
+      "tag": "0002_chapa",
+      "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1798653481076,
+      "tag": "0003_lasting_details",
+      "breakpoints": true
     }
   ]
 }
