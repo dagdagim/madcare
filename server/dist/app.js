@@ -12,6 +12,7 @@ const client_1 = require("./db/client");
 const seedData_1 = require("./seed/seedData");
 const socketHandler_1 = require("./sockets/socketHandler");
 const apiRoutes_1 = __importDefault(require("./routes/apiRoutes"));
+const live_1 = require("./config/live");
 const reminderControllers_1 = require("./controllers/reminderControllers");
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
@@ -22,6 +23,9 @@ const io = new socket_io_1.Server(server, {
     }
 });
 // Middleware
+// Render passes requests on, so the caller's address is the last one it adds. Addresses the caller wrote are not believed.
+if ((0, live_1.isLive)())
+    app.set('trust proxy', 1);
 app.use((0, cors_1.default)());
 app.use(express_1.default.json());
 // Routes

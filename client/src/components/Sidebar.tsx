@@ -1,11 +1,12 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard, Users, ClipboardCheck, Stethoscope, FlaskConical, ScanLine, Pill, CreditCard, CalendarDays, BedDouble, FileBarChart, ShieldCheck,
-  LogOut, Globe, HeartPulse, Route as RouteIcon, X, Landmark, Tv
+  LogOut, Globe, HeartPulse, Route as RouteIcon, X, Landmark, Tv, KeyRound
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { canOpen, roleName } from '../utils/roleRoutes';
+import { PasswordDialog } from './PasswordForm';
 
 const GROUPS = [
   { title: 'Patient care', items: [
@@ -34,6 +35,7 @@ const GROUPS = [
 export const Sidebar: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
+  const [changing, setChanging] = useState(false);
   if (!user) return null;
   const groups = GROUPS.map(g => ({ ...g, items: g.items.filter(i => canOpen(user.role, i.path)) })).filter(g => g.items.length);
 
@@ -63,11 +65,13 @@ export const Sidebar: React.FC<{ open: boolean; onClose: () => void }> = ({ open
             <div className="flex-1 min-w-0"><p className="text-sm font-bold truncate">{user.name}</p><p className="text-2xs text-white/75">{roleName(user.role)}</p></div>
             <button onClick={() => { logout(); navigate('/login'); }} className="p-2 rounded-lg hover:bg-white/10 focus-visible:!outline-white" aria-label="Sign out" title="Sign out"><LogOut className="w-[18px] h-[18px]" /></button>
           </div>
+          <button onClick={() => { onClose(); setChanging(true); }} className="flex items-center gap-2 px-2 py-1 text-2xs text-white/75 hover:text-white focus-visible:!outline-white"><KeyRound className="w-3.5 h-3.5" />Change password</button>
           <NavLink to="/portfolio" className="flex items-center gap-2 px-2 py-1 text-2xs text-white/75 hover:text-white"><Globe className="w-3.5 h-3.5" />Hospital website</NavLink>
           {user.role !== 'patient' && <a href="/display" target="_blank" rel="noopener" className="flex items-center gap-2 px-2 py-1 text-2xs text-white/75 hover:text-white"><Tv className="w-3.5 h-3.5" />Waiting-room screen</a>}
           <p className="px-2 pt-1 text-2xs text-white/75">Built by Tobya and <a className="underline hover:text-white" href="https://dagimbekelebunera.vercel.app/" target="_blank" rel="noopener noreferrer">Dagim Bekele</a></p>
         </div>
       </aside>
+      {changing && <PasswordDialog onClose={() => setChanging(false)} />}
     </>
   );
 };

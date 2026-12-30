@@ -8,6 +8,7 @@ import { Loading, Opening } from './components/Loading';
 import { watchChoices } from './utils/motion';
 import { ConnectionNotice } from './components/ConnectionNotice';
 import { CriticalAlerts } from './components/CriticalAlerts';
+import { PasswordPage } from './components/PasswordForm';
 import { PageError } from './components/PageError';
 import { Toaster } from './components/Toaster';
 import { canOpen, getDefaultRouteForRole } from './utils/roleRoutes';
@@ -50,6 +51,7 @@ const Workspace: React.FC = () => {
 
   if (loading) return <Opening />;
   if (!user) return <Navigate to="/login" replace />;
+  if (user.mustChangePassword) return <PasswordPage />;
   if (!canOpen(user.role, pathname.replace(/\/+$/, ''))) return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
 
   return (

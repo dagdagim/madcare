@@ -43,3 +43,18 @@ MongoDB is only read. Keep it until the new system has worked for a while.
 ## Test
 
 Start a server with a throwaway database and `SEED_DEMO_DATA=true`, then run `API_URL=http://localhost:5000/api npm test`.
+
+## Accounts and passwords
+
+- An administrator adds staff under Dashboard, Staff. The system makes a temporary password and shows it once. The person must choose their own before anything opens.
+- "Account" in the same list gives a new temporary password or closes the account. Both end every sign-in of that person at once. Only the main administrator can do this for administrators.
+- After 5 wrong passwords from one place, that place waits 15 minutes.
+- On a live server the demo password never works, also not for accounts copied from the old system.
+
+The first administrator of a new database, or one who has lost the password, needs a command on a computer whose `server/.env` holds the right `DATABASE_URL`:
+
+```
+npm run build
+npm run account -- name@hospital.com "Full Name"    a new main administrator
+npm run account -- name@hospital.com                a new temporary password for an existing account
+```

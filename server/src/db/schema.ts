@@ -30,6 +30,11 @@ export const users = pgTable('users', {
   department: text(),
   phone: text(),
   avatarUrl: text(),
+  /** The account has a password that someone else knows, so nothing opens until its owner chooses a new one. */
+  mustChangePassword: boolean().notNull().default(false),
+  /** Goes up when the password changes or the account is closed. Sign-ins that carry an older number stop working. */
+  signInVersion: bigint({ mode: 'number' }).notNull().default(0),
+  closedAt: moment(),
   createdAt: created()
 }, t => [oneOf('users_role_known', t.role, ['super_admin', 'admin', 'receptionist', 'nurse', 'doctor', 'lab_tech', 'radiologist', 'pharmacist', 'cashier', 'accountant', 'patient'])]);
 

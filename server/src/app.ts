@@ -8,6 +8,7 @@ import { connectDB, isDemo } from './db/client';
 import { seedDatabase } from './seed/seedData';
 import { initSocket } from './sockets/socketHandler';
 import apiRoutes from './routes/apiRoutes';
+import { isLive } from './config/live';
 import { startReminders } from './controllers/reminderControllers';
 
 const app = express();
@@ -21,6 +22,8 @@ const io = new SocketIOServer(server, {
 });
 
 // Middleware
+// Render passes requests on, so the caller's address is the last one it adds. Addresses the caller wrote are not believed.
+if (isLive()) app.set('trust proxy', 1);
 app.use(cors());
 app.use(express.json());
 

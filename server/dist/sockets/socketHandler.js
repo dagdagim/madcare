@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.emitCall = exports.emitEvent = exports.initSocket = void 0;
+exports.emitCall = exports.emitEvent = exports.dropSockets = exports.initSocket = void 0;
 const auth_1 = require("../middleware/auth");
 const ALL_ROOMS = ['admin-room', 'doctor-room', 'nurse-room', 'lab-room', 'radiology-room', 'pharmacy-room'];
 const ROOMS_BY_ROLE = {
@@ -17,13 +17,15 @@ const initSocket = (io) => {
     ioInstance = io;
     io.of('/display');
     // Live updates carry patient names, so only signed-in staff may listen.
-    io.use((socket, next) => {
+    io.use(async (socket, next) => {
         try {
-            const user = (0, auth_1.readToken)(socket.handshake.auth?.token);
+            const user = await (0, auth_1.signedIn)(socket.handshake.auth?.token);
+            if (!user || user.mustChangePassword)
+                return next(new Error('Sign in required'));
             if (user.role === 'patient')
                 return next(new Error('Staff only'));
             socket.data.role = user.role;
-            socket.data.userId = user.id;
+            socket.data.userId = user._id;
             return next();
         }
         catch {
@@ -35,6 +37,9 @@ const initSocket = (io) => {
     });
 };
 exports.initSocket = initSocket;
+/** Live updates stop at once when someone's sign-in ends. */
+const dropSockets = (userId) => ioInstance?.in(`user:${userId}`).disconnectSockets(true);
+exports.dropSockets = dropSockets;
 const emitEvent = (event, data, room) => {
     if (!ioInstance)
         return;

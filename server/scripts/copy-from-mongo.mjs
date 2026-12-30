@@ -12,11 +12,13 @@
 // Both addresses come from the environment or from server/.env: MONGODB_URI and DATABASE_URL.
 import 'dotenv/config';
 import { isDeepStrictEqual } from 'node:util';
+import bcrypt from 'bcryptjs';
 import { MongoClient } from 'mongodb';
 import { sql, getTableColumns, getTableName } from 'drizzle-orm';
 import * as schema from '../dist/db/schema.js';
 import { closeDB, connectTo } from '../dist/db/client.js';
 import { toRow } from '../dist/config/repo.js';
+import { DEMO_PASSWORD } from '../dist/services/passwords.js';
 
 // In this order, so that a patient is there before the patient's visits.
 const COPIES = [
@@ -95,6 +97,8 @@ const main = async () => {
   if (!total) stop('MongoDB holds no records. Check that MONGODB_URI names the right database.');
   const doubtful = data.find(d => d.table === schema.patients).rows.filter(p => p.bloodGroup === 'O+');
   if (doubtful.length) console.log(`${doubtful.length} patients have the blood group O+. The old program also wrote O+ when the group was not known, so these may be false.`);
+  const demo = data.find(d => d.table === schema.users).rows.filter(u => bcrypt.compareSync(DEMO_PASSWORD, u.passwordHash));
+  if (demo.length) console.log(`${demo.length} accounts still have the public demo password. They can not sign in on the live site until they get a new one:\n${demo.map(u => `  ${u.email} (${u.role})`).join('\n')}\nFor the first administrator run: npm run account -- EMAIL`);
   if (checkOnly) return console.log(`All ${total} records can be copied. Nothing was written.`);
 
   if (doubtful.length && clearO === keepO) stop('Choose --blood-group-unknown (safer) or --blood-group-keep. Nothing was written.');

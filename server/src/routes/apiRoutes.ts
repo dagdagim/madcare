@@ -1,8 +1,6 @@
 import { Router } from 'express';
-import { verifyToken, requireRole, staffOnly } from '../middleware/auth';
+import { verifyToken, verifyAnyToken, requireRole, staffOnly } from '../middleware/auth';
 import {
-  login,
-  getCurrentUser,
   searchPatients,
   getPatientById,
   createPatient,
@@ -27,8 +25,6 @@ import {
   createPublicAppointment,
   getAdminStats,
   getAuditLogs,
-  getUsers,
-  createUser,
   getPayrollRecords,
   disbursePayroll,
   updatePayrollStatus,
@@ -61,6 +57,7 @@ import {
 } from '../controllers/wardControllers';
 import { callPatient, getDisplay } from '../controllers/displayControllers';
 import { getReminders, runReminders } from '../controllers/reminderControllers';
+import { changePassword, closeUser, createUser, getCurrentUser, getUsers, login, reopenUser, resetPassword } from '../controllers/accountControllers';
 import { getPatientNumber, textPatientNumber } from '../controllers/patientNumberController';
 import { getMinistryReport } from '../controllers/ministryReportController';
 
@@ -70,7 +67,8 @@ const cashDesk = requireRole(['receptionist', 'cashier', 'accountant']);
 
 // Auth
 router.post('/auth/login', login);
-router.get('/auth/me', verifyToken, getCurrentUser);
+router.get('/auth/me', verifyAnyToken, getCurrentUser);
+router.post('/auth/password', verifyAnyToken, changePassword);
 
 // Patient & Reception
 router.get('/patients', verifyToken, staffOnly, searchPatients);
@@ -163,7 +161,10 @@ router.get('/reports/ministry', verifyToken, requireRole([]), getMinistryReport)
 router.get('/admin/stats', verifyToken, requireRole(['super_admin', 'admin', 'accountant']), getAdminStats);
 router.get('/admin/audit-logs', verifyToken, requireRole(['super_admin', 'admin']), getAuditLogs);
 router.get('/admin/users', verifyToken, requireRole(['super_admin', 'admin']), getUsers);
-router.post('/admin/users', verifyToken, requireRole(['super_admin', 'admin']), createUser);
+router.post('/admin/users', verifyToken, requireRole([]), createUser);
+router.post('/admin/users/:id/reset-password', verifyToken, requireRole([]), resetPassword);
+router.post('/admin/users/:id/close', verifyToken, requireRole([]), closeUser);
+router.post('/admin/users/:id/reopen', verifyToken, requireRole([]), reopenUser);
 
 // Admin Payroll & Salaries
 router.get('/admin/payroll', verifyToken, requireRole(['super_admin', 'admin', 'accountant']), getPayrollRecords);

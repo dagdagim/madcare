@@ -7,6 +7,9 @@ export interface IUser {
   department?: string;
   phone?: string;
   avatarUrl?: string;
+  /** Someone else knows the password, so the person chooses a new one first. */
+  mustChangePassword?: boolean;
+  closedAt?: string;
 }
 export type User = IUser;
 export type Role = IUser['role'];

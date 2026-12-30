@@ -1,16 +1,10 @@
 "use strict";
-var __importDefault = (this && this.__importDefault) || function (mod) {
-    return (mod && mod.__esModule) ? mod : { "default": mod };
-};
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getPayrollSummary = exports.updatePayrollStatus = exports.disbursePayroll = exports.getPayrollRecords = exports.createUser = exports.getUsers = exports.getAuditLogs = exports.getAdminStats = exports.createPublicAppointment = exports.createAppointment = exports.getAppointments = exports.getInvoices = exports.createInvoice = exports.addNursingNote = exports.getAdmissions = exports.restockMedicine = exports.createMedicine = exports.getMedicines = exports.getPrescriptions = exports.getRadiologyOrders = exports.getLabOrders = exports.getConsultationByVisit = exports.getVitalsByVisit = exports.recordVitals = exports.updateVisitStatus = exports.getQueue = exports.createVisit = exports.createPatient = exports.getPatientById = exports.searchPatients = exports.getCurrentUser = exports.login = exports.recordAudit = void 0;
-const bcryptjs_1 = __importDefault(require("bcryptjs"));
-const auth_1 = require("../middleware/auth");
+exports.getPayrollSummary = exports.updatePayrollStatus = exports.disbursePayroll = exports.getPayrollRecords = exports.getAuditLogs = exports.getAdminStats = exports.createPublicAppointment = exports.createAppointment = exports.getAppointments = exports.getInvoices = exports.createInvoice = exports.addNursingNote = exports.getAdmissions = exports.restockMedicine = exports.createMedicine = exports.getMedicines = exports.getPrescriptions = exports.getRadiologyOrders = exports.getLabOrders = exports.getConsultationByVisit = exports.getVitalsByVisit = exports.recordVitals = exports.updateVisitStatus = exports.getQueue = exports.createVisit = exports.createPatient = exports.getPatientById = exports.searchPatients = exports.recordAudit = void 0;
 const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
 const repo_1 = require("../config/repo");
 const client_1 = require("../db/client");
-const withoutPassword = ({ passwordHash, ...user }) => ({ ...user, id: user._id });
 // Helper to log audit
 const recordAudit = async (req, action, details, patientId) => {
     try {
@@ -31,62 +25,6 @@ const recordAudit = async (req, action, details, patientId) => {
     }
 };
 exports.recordAudit = recordAudit;
-// ========================================================
-// 1. AUTH CONTROLLER
-// ========================================================
-const login = async (req, res) => {
-    try {
-        const { email, password } = req.body;
-        const cleanEmail = String(email || '').toLowerCase().trim();
-        const user = await repo_1.repos.users.findOne({ email: cleanEmail });
-        if (!user) {
-            return res.status(401).json({ message: 'Invalid email or password' });
-        }
-        const isMatch = bcryptjs_1.default.compareSync(String(password || ''), user.passwordHash);
-        if (!isMatch) {
-            return res.status(401).json({ message: 'Invalid email or password' });
-        }
-        const userId = user._id;
-        const token = (0, auth_1.generateToken)({
-            id: userId,
-            name: user.name,
-            email: user.email,
-            role: user.role,
-            department: user.department
-        });
-        await (0, exports.recordAudit)({ user: { id: userId, name: user.name, email: user.email, role: user.role, department: user.department } }, 'USER_LOGIN', `User ${user.name} signed in successfully as ${user.role}`);
-        return res.json({
-            token,
-            user: {
-                id: userId,
-                name: user.name,
-                email: user.email,
-                role: user.role,
-                department: user.department,
-                avatarUrl: user.avatarUrl
-            }
-        });
-    }
-    catch (error) {
-        console.error('Login error:', error);
-        return res.status(500).json({ message: error.message || 'Server login error' });
-    }
-};
-exports.login = login;
-const getCurrentUser = async (req, res) => {
-    try {
-        if (!req.user)
-            return res.status(401).json({ message: 'Not authenticated' });
-        const user = await repo_1.repos.users.findOne({ _id: req.user.id });
-        if (!user)
-            return res.status(404).json({ message: 'User not found' });
-        return res.json(withoutPassword(user));
-    }
-    catch (error) {
-        return res.status(500).json({ message: error.message });
-    }
-};
-exports.getCurrentUser = getCurrentUser;
 // ========================================================
 // 2. PATIENT & RECEPTION CONTROLLER
 // ========================================================
@@ -469,7 +407,7 @@ const getAdminStats = async (req, res) => {
         const [visits, invoices, labOrders, appointments, medicines] = await Promise.all([
             repo_1.repos.visits.find(), repo_1.repos.invoices.find(), repo_1.repos.labOrders.find(), repo_1.repos.appointments.find(), repo_1.repos.medicines.find()
         ]);
-        const doctorsCount = await repo_1.repos.users.count({ role: 'doctor' });
+        const doctorsCount = await repo_1.repos.users.count({ role: 'doctor', closedAt: null });
         // Days start at midnight in the hospital, not on the server.
         const today = (0, hospitalTime_1.localDate)();
         const isToday = (date) => !!date && (0, hospitalTime_1.localDate)(date) === today;
@@ -509,33 +447,6 @@ const getAuditLogs = async (req, res) => {
     }
 };
 exports.getAuditLogs = getAuditLogs;
-const getUsers = async (req, res) => {
-    try {
-        return res.json((await repo_1.repos.users.find({}, { by: 'createdAt' })).map(withoutPassword));
-    }
-    catch (error) {
-        return res.status(500).json({ message: error.message });
-    }
-};
-exports.getUsers = getUsers;
-const createUser = async (req, res) => {
-    try {
-        const { name, email, password, role, department, phone } = req.body;
-        if (!name || !email || String(password || '').length < 8) {
-            return res.status(400).json({ message: 'Enter a name, an email and a password of at least 8 characters.' });
-        }
-        const cleanEmail = String(email).toLowerCase().trim();
-        if (await repo_1.repos.users.findOne({ email: cleanEmail }))
-            return res.status(400).json({ message: 'User with this email already exists' });
-        const user = await repo_1.repos.users.create({ name, email: cleanEmail, passwordHash: bcryptjs_1.default.hashSync(String(password), bcryptjs_1.default.genSaltSync(10)), role, department, phone });
-        await (0, exports.recordAudit)(req, 'CREATE_USER', `Created staff account for ${name} (${role})`);
-        return res.status(201).json(withoutPassword(user));
-    }
-    catch (error) {
-        return res.status(500).json({ message: error.message });
-    }
-};
-exports.createUser = createUser;
 // ========================================================
 // 12. PAYROLL & EMPLOYEE COMPENSATION CONTROLLERS
 // ========================================================

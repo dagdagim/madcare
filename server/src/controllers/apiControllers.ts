@@ -1,12 +1,9 @@
 import { Response } from 'express';
-import bcrypt from 'bcryptjs';
-import { AuthRequest, generateToken } from '../middleware/auth';
+import { AuthRequest } from '../middleware/auth';
 import { addDays, localDate } from '../config/hospitalTime';
 import { emitEvent } from '../sockets/socketHandler';
 import { append, contains, createNumbered, plus, repos } from '../config/repo';
 import { isDatabaseUp, isDemo } from '../db/client';
-
-const withoutPassword = ({ passwordHash, ...user }: any) => ({ ...user, id: user._id });
 
 // Helper to log audit
 export const recordAudit = async (req: AuthRequest, action: string, details: string, patientId?: string) => {
@@ -24,68 +21,6 @@ export const recordAudit = async (req: AuthRequest, action: string, details: str
     await repos.auditLogs.create(auditData);
   } catch (err) {
     console.error('[AuditLog] Error recording audit:', err);
-  }
-};
-
-// ========================================================
-// 1. AUTH CONTROLLER
-// ========================================================
-export const login = async (req: AuthRequest, res: Response) => {
-  try {
-    const { email, password } = req.body;
-    const cleanEmail = String(email || '').toLowerCase().trim();
-
-    const user = await repos.users.findOne({ email: cleanEmail });
-    if (!user) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    const isMatch = bcrypt.compareSync(String(password || ''), user.passwordHash);
-    if (!isMatch) {
-      return res.status(401).json({ message: 'Invalid email or password' });
-    }
-
-    const userId = user._id;
-
-    const token = generateToken({
-      id: userId,
-      name: user.name,
-      email: user.email,
-      role: user.role,
-      department: user.department
-    });
-
-    await recordAudit(
-      { user: { id: userId, name: user.name, email: user.email, role: user.role, department: user.department } } as any,
-      'USER_LOGIN',
-      `User ${user.name} signed in successfully as ${user.role}`
-    );
-
-    return res.json({
-      token,
-      user: {
-        id: userId,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        department: user.department,
-        avatarUrl: user.avatarUrl
-      }
-    });
-  } catch (error: any) {
-    console.error('Login error:', error);
-    return res.status(500).json({ message: error.message || 'Server login error' });
-  }
-};
-
-export const getCurrentUser = async (req: AuthRequest, res: Response) => {
-  try {
-    if (!req.user) return res.status(401).json({ message: 'Not authenticated' });
-    const user = await repos.users.findOne({ _id: req.user.id });
-    if (!user) return res.status(404).json({ message: 'User not found' });
-    return res.json(withoutPassword(user));
-  } catch (error: any) {
-    return res.status(500).json({ message: error.message });
   }
 };
 
@@ -470,7 +405,7 @@ export const getAdminStats = async (req: AuthRequest, res: Response) => {
     const [visits, invoices, labOrders, appointments, medicines] = await Promise.all([
       repos.visits.find(), repos.invoices.find(), repos.labOrders.find(), repos.appointments.find(), repos.medicines.find()
     ]);
-    const doctorsCount = await repos.users.count({ role: 'doctor' });
+    const doctorsCount = await repos.users.count({ role: 'doctor', closedAt: null });
 
     // Days start at midnight in the hospital, not on the server.
     const today = localDate();
@@ -506,31 +441,6 @@ export const getAdminStats = async (req: AuthRequest, res: Response) => {
 export const getAuditLogs = async (req: AuthRequest, res: Response) => {
   try {
     return res.json(await repos.auditLogs.find({}, { by: 'createdAt', limit: 100 }));
-  } catch (error: any) {
-    return res.status(500).json({ message: error.message });
-  }
-};
-
-export const getUsers = async (req: AuthRequest, res: Response) => {
-  try {
-    return res.json((await repos.users.find({}, { by: 'createdAt' })).map(withoutPassword));
-  } catch (error: any) {
-    return res.status(500).json({ message: error.message });
-  }
-};
-
-export const createUser = async (req: AuthRequest, res: Response) => {
-  try {
-    const { name, email, password, role, department, phone } = req.body;
-    if (!name || !email || String(password || '').length < 8) {
-      return res.status(400).json({ message: 'Enter a name, an email and a password of at least 8 characters.' });
-    }
-    const cleanEmail = String(email).toLowerCase().trim();
-    if (await repos.users.findOne({ email: cleanEmail })) return res.status(400).json({ message: 'User with this email already exists' });
-
-    const user = await repos.users.create({ name, email: cleanEmail, passwordHash: bcrypt.hashSync(String(password), bcrypt.genSaltSync(10)), role, department, phone });
-    await recordAudit(req, 'CREATE_USER', `Created staff account for ${name} (${role})`);
-    return res.status(201).json(withoutPassword(user));
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
   }

@@ -8,9 +8,10 @@
     "postinstall": "tsc || true",
     "start": "node dist/app.js",
     "dev": "node dist/app.js",
-    "test": "node --test tests/workflow.test.mjs tests/features.test.mjs tests/database.test.mjs",
+    "test": "node --test tests/workflow.test.mjs tests/features.test.mjs tests/database.test.mjs tests/accounts.test.mjs",
     "db:generate": "drizzle-kit generate",
-    "db:copy": "node scripts/copy-from-mongo.mjs"
+    "db:copy": "node scripts/copy-from-mongo.mjs",
+    "account": "node scripts/account.mjs"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.4",

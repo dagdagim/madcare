@@ -54,7 +54,8 @@ api.interceptors.request.use((config) => {
 });
 
 // Auth
-export const loginUser = (data: { email: string; password: string }) => api.post('/auth/login', data);
+export const loginUser = (data: { email: string; password: string }) => api.post<{ token: string; user: IUser }>('/auth/login', data);
+export const changePasswordApi = (data: { currentPassword: string; newPassword: string }) => api.post<{ token: string; user: IUser }>('/auth/password', data);
 export const getCurrentUserApi = () => api.get<IUser>('/auth/me');
 
 // Patients & Reception
@@ -153,7 +154,11 @@ export const getMinistryReportApi = (from: string, to: string) => api.get<IMinis
 export const getAdminStatsApi = () => api.get<IAdminStats>('/admin/stats');
 export const getAuditLogsApi = () => api.get<IAuditLog[]>('/admin/audit-logs');
 export const getUsersApi = () => api.get<IUser[]>('/admin/users');
-export const createUserApi = (data: Partial<IUser>) => api.post<IUser>('/admin/users', data);
+/** The temporary password is in this answer only. The server keeps no readable copy. */
+export const createUserApi = (data: Partial<IUser>) => api.post<{ user: IUser; temporaryPassword: string }>('/admin/users', data);
+export const resetPasswordApi = (id: string) => api.post<{ user: IUser; temporaryPassword: string }>(`/admin/users/${id}/reset-password`);
+export const reopenUserApi = (id: string) => api.post<{ user: IUser; temporaryPassword: string }>(`/admin/users/${id}/reopen`);
+export const closeUserApi = (id: string) => api.post<{ user: IUser }>(`/admin/users/${id}/close`);
 
 // Admin Payroll & Salaries
 export const getPayrollRecordsApi = (params?: { month?: string; department?: string; status?: string; search?: string }) => 

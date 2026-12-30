@@ -1,5 +1,5 @@
 import { Server as SocketIOServer, Socket } from 'socket.io';
-import { readToken } from '../middleware/auth';
+import { signedIn } from '../middleware/auth';
 
 const ALL_ROOMS = ['admin-room', 'doctor-room', 'nurse-room', 'lab-room', 'radiology-room', 'pharmacy-room'];
 const ROOMS_BY_ROLE: Record<string, string[]> = {
@@ -19,12 +19,13 @@ export const initSocket = (io: SocketIOServer) => {
   io.of('/display');
 
   // Live updates carry patient names, so only signed-in staff may listen.
-  io.use((socket, next) => {
+  io.use(async (socket, next) => {
     try {
-      const user = readToken(socket.handshake.auth?.token);
+      const user = await signedIn(socket.handshake.auth?.token);
+      if (!user || user.mustChangePassword) return next(new Error('Sign in required'));
       if (user.role === 'patient') return next(new Error('Staff only'));
       socket.data.role = user.role;
-      socket.data.userId = user.id;
+      socket.data.userId = user._id;
       return next();
     } catch {
       return next(new Error('Sign in required'));
@@ -35,6 +36,9 @@ export const initSocket = (io: SocketIOServer) => {
     socket.join([...(ROOMS_BY_ROLE[socket.data.role] || []), `user:${socket.data.userId}`]);
   });
 };
+
+/** Live updates stop at once when someone's sign-in ends. */
+export const dropSockets = (userId: string) => ioInstance?.in(`user:${userId}`).disconnectSockets(true);
 
 export const emitEvent = (event: string, data: any, room?: string) => {
   if (!ioInstance) return;

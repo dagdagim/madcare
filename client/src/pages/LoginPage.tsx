@@ -48,7 +48,7 @@ export const LoginPage: React.FC = () => {
           <label className="block"><span className="label">Email</span><input type="email" required autoComplete="username" className="field !py-3" value={email} onChange={e => setEmail(e.target.value)} /></label>
           <div><label className="label" htmlFor="password">Password</label><div className="relative"><input id="password" type={show ? 'text' : 'password'} required autoComplete="current-password" className="field !py-3 pr-16" value={password} onChange={e => setPassword(e.target.value)} /><button type="button" className="absolute right-2 top-1/2 -translate-y-1/2 px-2 py-1.5 text-xs font-semibold text-brand-700" onClick={() => setShow(!show)}>{show ? 'Hide' : 'Show'}</button></div></div>
           <button className="btn btn-primary w-full !py-3" disabled={busy} aria-busy={busy}>{busy ? 'Signing in…' : 'Sign in'}</button>
-          <p className="text-sm text-muted-navy">Can’t sign in? Ask the hospital administrator. <Link className="text-brand-700 font-semibold underline" to="/portfolio">Go to the hospital website</Link></p>
+          <p className="text-sm text-muted-navy">Forgot your password? The hospital administrator can give you a new one. <Link className="text-brand-700 font-semibold underline" to="/portfolio">Go to the hospital website</Link></p>
         </form>
       </section>
     </div>

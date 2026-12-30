@@ -1,31 +1,17 @@
 import React, { createContext, useContext, useState, useEffect } from 'react';
-import { User, Role } from '../types';
-import api from '../services/api';
+import { User } from '../types';
+import api, { changePasswordApi, loginUser } from '../services/api';
 
 interface AuthContextType {
   user: User | null;
   token: string | null;
   loading: boolean;
-  login: (email: string, password?: string) => Promise<void>;
+  login: (email: string, password: string) => Promise<void>;
+  changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
   logout: () => void;
-  switchRoleDemo: (role: Role) => Promise<void>;
 }
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
-
-const DEMO_EMAILS: Record<Role, string> = {
-  super_admin: 'admin@medcare.com',
-  admin: 'admin@medcare.com',
-  receptionist: 'receptionist@medcare.com',
-  nurse: 'nurse@medcare.com',
-  doctor: 'doctor@medcare.com',
-  lab_tech: 'lab@medcare.com',
-  radiologist: 'radiology@medcare.com',
-  pharmacist: 'pharmacy@medcare.com',
-  cashier: 'cashier@medcare.com',
-  accountant: 'cashier@medcare.com',
-  patient: 'patient@medcare.com'
-};
 
 export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [user, setUser] = useState<User | null>(null);
@@ -52,13 +38,24 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     }
   }, [token]);
 
-  const login = async (email: string, password = 'password123') => {
-    const res = await api.post('/auth/login', { email, password });
-    const { token: newToken, user: userData } = res.data;
+  // The account was closed, or the password was changed on another computer.
+  useEffect(() => {
+    if (!token) return;
+    const watch = api.interceptors.response.use(undefined, err => {
+      if (err.response?.status === 401 && err.config?.headers?.Authorization === `Bearer ${token}`) logout();
+      return Promise.reject(err);
+    });
+    return () => api.interceptors.response.eject(watch);
+  }, [token]);
+
+  const enter = ({ token: newToken, user: userData }: { token: string; user: User }) => {
     localStorage.setItem('medicare_token', newToken);
     setToken(newToken);
     setUser(userData);
   };
+  const login = async (email: string, password: string) => enter((await loginUser({ email, password })).data);
+  /** Every other computer is signed out. This one gets a new sign-in. */
+  const changePassword = async (currentPassword: string, newPassword: string) => enter((await changePasswordApi({ currentPassword, newPassword })).data);
 
   const logout = () => {
     localStorage.removeItem('medicare_token');
@@ -66,13 +63,8 @@ export const AuthProvider: React.FC<{ children: React.ReactNode }> = ({ children
     setUser(null);
   };
 
-  const switchRoleDemo = async (role: Role) => {
-    const email = DEMO_EMAILS[role] || 'admin@medcare.com';
-    await login(email, 'password123');
-  };
-
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, logout, switchRoleDemo }}>
+    <AuthContext.Provider value={{ user, token, loading, login, changePassword, logout }}>
       {children}
     </AuthContext.Provider>
   );

@@ -1,6 +1,7 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import { isLive } from '../config/live';
+import { repos } from '../config/repo';
 
 export interface AuthRequest extends Request {
   user?: {
@@ -19,25 +20,41 @@ if (isLive() && !process.env.JWT_SECRET) {
 }
 const JWT_SECRET = process.env.JWT_SECRET || 'only-for-trying-the-system-out';
 
-export const generateToken = (payload: object): string => {
-  return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
-};
+export const generateToken = (user: any): string =>
+  jwt.sign({ id: user._id, role: user.role, version: user.signInVersion || 0 }, JWT_SECRET, { expiresIn: '7d' });
 
-export const verifyToken = (req: AuthRequest, res: Response, next: NextFunction) => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
-    return res.status(401).json({ message: 'Authorization token required' });
-  }
-
-  const token = authHeader.split(' ')[1];
+/**
+ * The person behind a sign-in, read from the database each time. So a closed account, a new password or another role
+ * counts from the next click, not when the sign-in runs out after a week.
+ */
+export const signedIn = async (token: string): Promise<any | null> => {
+  let claim: { id: string; version?: number };
   try {
-    const decoded = jwt.verify(token, JWT_SECRET) as any;
-    req.user = decoded;
-    next();
-  } catch (error) {
-    return res.status(401).json({ message: 'Invalid or expired token' });
+    claim = jwt.verify(token, JWT_SECRET) as any;
+  } catch {
+    return null;
   }
+  const user = await repos.users.findOne({ _id: claim.id });
+  return user && !user.closedAt && (claim.version || 0) === user.signInVersion ? user : null;
 };
+
+const verify = (allowOldPassword: boolean) => async (req: AuthRequest, res: Response, next: NextFunction) => {
+  const [kind, token] = (req.headers.authorization || '').split(' ');
+  if (kind !== 'Bearer' || !token) return res.status(401).json({ message: 'Sign in first.' });
+  let user;
+  try {
+    user = await signedIn(token);
+  } catch {
+    return res.status(503).json({ message: 'The database is not answering. Try again in a moment.' });
+  }
+  if (!user) return res.status(401).json({ message: 'Your sign-in has ended. Sign in again.' });
+  if (user.mustChangePassword && !allowOldPassword) return res.status(403).json({ message: 'Choose your own password first.' });
+  req.user = { id: user._id, name: user.name, email: user.email, role: user.role, department: user.department };
+  return next();
+};
+export const verifyToken = verify(false);
+/** Only for the pages that a person needs to choose their own password. */
+export const verifyAnyToken = verify(true);
 
 export const requireRole = (allowedRoles: string[]) => {
   return (req: AuthRequest, res: Response, next: NextFunction) => {
@@ -60,5 +77,3 @@ export const staffOnly = (req: AuthRequest, res: Response, next: NextFunction) =
   }
   return next();
 };
-
-export const readToken = (token: string) => jwt.verify(token, JWT_SECRET) as { id: string; role: string };

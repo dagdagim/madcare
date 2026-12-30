@@ -7,14 +7,16 @@ const clinicalControllers_1 = require("../controllers/clinicalControllers");
 const wardControllers_1 = require("../controllers/wardControllers");
 const displayControllers_1 = require("../controllers/displayControllers");
 const reminderControllers_1 = require("../controllers/reminderControllers");
+const accountControllers_1 = require("../controllers/accountControllers");
 const patientNumberController_1 = require("../controllers/patientNumberController");
 const ministryReportController_1 = require("../controllers/ministryReportController");
 const router = (0, express_1.Router)();
 const doctors = (0, auth_1.requireRole)(['doctor']);
 const cashDesk = (0, auth_1.requireRole)(['receptionist', 'cashier', 'accountant']);
 // Auth
-router.post('/auth/login', apiControllers_1.login);
-router.get('/auth/me', auth_1.verifyToken, apiControllers_1.getCurrentUser);
+router.post('/auth/login', accountControllers_1.login);
+router.get('/auth/me', auth_1.verifyAnyToken, accountControllers_1.getCurrentUser);
+router.post('/auth/password', auth_1.verifyAnyToken, accountControllers_1.changePassword);
 // Patient & Reception
 router.get('/patients', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.searchPatients);
 router.get('/patients/search', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.searchPatients);
@@ -90,8 +92,11 @@ router.post('/reminders/run', auth_1.verifyToken, (0, auth_1.requireRole)(['rece
 router.get('/reports/ministry', auth_1.verifyToken, (0, auth_1.requireRole)([]), ministryReportController_1.getMinistryReport);
 router.get('/admin/stats', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'accountant']), apiControllers_1.getAdminStats);
 router.get('/admin/audit-logs', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin']), apiControllers_1.getAuditLogs);
-router.get('/admin/users', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin']), apiControllers_1.getUsers);
-router.post('/admin/users', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin']), apiControllers_1.createUser);
+router.get('/admin/users', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin']), accountControllers_1.getUsers);
+router.post('/admin/users', auth_1.verifyToken, (0, auth_1.requireRole)([]), accountControllers_1.createUser);
+router.post('/admin/users/:id/reset-password', auth_1.verifyToken, (0, auth_1.requireRole)([]), accountControllers_1.resetPassword);
+router.post('/admin/users/:id/close', auth_1.verifyToken, (0, auth_1.requireRole)([]), accountControllers_1.closeUser);
+router.post('/admin/users/:id/reopen', auth_1.verifyToken, (0, auth_1.requireRole)([]), accountControllers_1.reopenUser);
 // Admin Payroll & Salaries
 router.get('/admin/payroll', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'accountant']), apiControllers_1.getPayrollRecords);
 router.post('/admin/payroll', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'accountant']), apiControllers_1.disbursePayroll);

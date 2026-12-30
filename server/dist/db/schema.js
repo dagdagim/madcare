@@ -29,6 +29,11 @@ exports.users = (0, pg_core_1.pgTable)('users', {
     department: (0, pg_core_1.text)(),
     phone: (0, pg_core_1.text)(),
     avatarUrl: (0, pg_core_1.text)(),
+    /** The account has a password that someone else knows, so nothing opens until its owner chooses a new one. */
+    mustChangePassword: (0, pg_core_1.boolean)().notNull().default(false),
+    /** Goes up when the password changes or the account is closed. Sign-ins that carry an older number stop working. */
+    signInVersion: (0, pg_core_1.bigint)({ mode: 'number' }).notNull().default(0),
+    closedAt: moment(),
     createdAt: created()
 }, t => [oneOf('users_role_known', t.role, ['super_admin', 'admin', 'receptionist', 'nurse', 'doctor', 'lab_tech', 'radiologist', 'pharmacist', 'cashier', 'accountant', 'patient'])]);
 exports.patients = (0, pg_core_1.pgTable)('patients', {
