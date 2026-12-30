@@ -1,192 +1,102 @@
-import React from 'react';
-import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
+import React, { lazy, Suspense, useEffect, useState } from 'react';
+import { BrowserRouter as Router, Routes, Route, Navigate, Outlet, useLocation } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { SocketProvider } from './context/SocketContext';
 import { Sidebar } from './components/Sidebar';
 import { Header } from './components/Header';
-import { getDefaultRouteForRole } from './utils/roleRoutes';
+import { Loading, Opening } from './components/Loading';
+import { watchChoices } from './utils/motion';
+import { ConnectionNotice } from './components/ConnectionNotice';
+import { CriticalAlerts } from './components/CriticalAlerts';
+import { PageError } from './components/PageError';
+import { Toaster } from './components/Toaster';
+import { canOpen, getDefaultRouteForRole } from './utils/roleRoutes';
 
-// Pages
-import { LoginPage } from './pages/LoginPage';
-import { ReceptionPage } from './pages/ReceptionPage';
-import { NurseTriagePage } from './pages/NurseTriagePage';
-import { DoctorDashboardPage } from './pages/DoctorDashboardPage';
-import { LaboratoryPage } from './pages/LaboratoryPage';
-import { RadiologyPage } from './pages/RadiologyPage';
-import { PharmacyPage } from './pages/PharmacyPage';
-import { InpatientPage } from './pages/InpatientPage';
-import { BillingPage } from './pages/BillingPage';
-import { AppointmentsPage } from './pages/AppointmentsPage';
-import { ReportsPage } from './pages/ReportsPage';
-import { PatientPortalPage } from './pages/PatientPortalPage';
-import { AdminDashboardPage } from './pages/AdminDashboardPage';
 import { PortfolioPage } from './pages/PortfolioPage';
+
+// Each page loads when it is first opened, so a phone does not download the whole hospital.
+const LoginPage = lazy(() => import('./pages/LoginPage'));
+const FlowBoardPage = lazy(() => import('./pages/FlowBoardPage'));
+const ReceptionPage = lazy(() => import('./pages/ReceptionPage'));
+const NurseTriagePage = lazy(() => import('./pages/NurseTriagePage'));
+const DoctorDashboardPage = lazy(() => import('./pages/DoctorDashboardPage'));
+const LaboratoryPage = lazy(() => import('./pages/LaboratoryPage'));
+const RadiologyPage = lazy(() => import('./pages/RadiologyPage'));
+const PharmacyPage = lazy(() => import('./pages/PharmacyPage'));
+const InpatientPage = lazy(() => import('./pages/InpatientPage'));
+const BillingPage = lazy(() => import('./pages/BillingPage'));
+const AppointmentsPage = lazy(() => import('./pages/AppointmentsPage'));
+const ReportsPage = lazy(() => import('./pages/ReportsPage'));
+const MinistryReportPage = lazy(() => import('./pages/MinistryReportPage'));
+const PatientPortalPage = lazy(() => import('./pages/PatientPortalPage'));
+const AdminDashboardPage = lazy(() => import('./pages/AdminDashboardPage'));
+const DisplayPage = lazy(() => import('./pages/DisplayPage'));
+
+watchChoices();
+const PageLoading = () => <div className="p-4 md:p-6"><Loading label="Opening" rows={6} /></div>;
 
 const RootRedirect: React.FC = () => {
   const { user, loading } = useAuth();
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-aqua-mist flex items-center justify-center text-deep-navy font-semibold">
-        Loading MediCare Workstation...
-      </div>
-    );
-  }
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
-  return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
+  if (loading) return <Opening />;
+  return <Navigate to={user ? getDefaultRouteForRole(user.role) : '/login'} replace />;
 };
 
-const ProtectedLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+/** The signed-in layout. Sends people to their own start page if they open one they have no access to. */
+const Workspace: React.FC = () => {
   const { user, loading } = useAuth();
+  const { pathname } = useLocation();
+  const [menuOpen, setMenuOpen] = useState(false);
+  useEffect(() => setMenuOpen(false), [pathname]);
 
-  if (loading) {
-    return (
-      <div className="min-h-screen bg-aqua-mist flex items-center justify-center text-deep-navy font-semibold">
-        Loading MediCare Workstation...
-      </div>
-    );
-  }
-
-  if (!user) {
-    return <Navigate to="/login" replace />;
-  }
+  if (loading) return <Opening />;
+  if (!user) return <Navigate to="/login" replace />;
+  if (!canOpen(user.role, pathname.replace(/\/+$/, ''))) return <Navigate to={getDefaultRouteForRole(user.role)} replace />;
 
   return (
-    <div className="min-h-screen bg-aqua-mist flex flex-col font-sans">
-      <div className="flex flex-1">
-        <Sidebar />
-        <div className="flex-1 flex flex-col min-w-0">
-          <Header />
-          <main className="flex-1 overflow-y-auto">{children}</main>
-        </div>
+    <div className="min-h-screen flex">
+      <Sidebar open={menuOpen} onClose={() => setMenuOpen(false)} />
+      <div className="flex-1 flex flex-col min-w-0">
+        <Header onOpenMenu={() => setMenuOpen(true)} />
+        <ConnectionNotice />
+        {user.role === 'doctor' && <CriticalAlerts />}
+        <main className="page-in flex-1 min-w-0"><PageError key={pathname}><Suspense fallback={<PageLoading />}><Outlet /></Suspense></PageError></main>
       </div>
     </div>
   );
 };
 
-export const App: React.FC = () => {
-  return (
-    <AuthProvider>
-      <SocketProvider>
-        <Router>
-          <Routes>
-            <Route path="/login" element={<LoginPage />} />
-
-            <Route
-              path="/admin/dashboard"
-              element={
-                <ProtectedLayout>
-                  <AdminDashboardPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/reception"
-              element={
-                <ProtectedLayout>
-                  <ReceptionPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/triage"
-              element={
-                <ProtectedLayout>
-                  <NurseTriagePage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/doctor"
-              element={
-                <ProtectedLayout>
-                  <DoctorDashboardPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/laboratory"
-              element={
-                <ProtectedLayout>
-                  <LaboratoryPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/radiology"
-              element={
-                <ProtectedLayout>
-                  <RadiologyPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/pharmacy"
-              element={
-                <ProtectedLayout>
-                  <PharmacyPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/inpatient"
-              element={
-                <ProtectedLayout>
-                  <InpatientPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/billing"
-              element={
-                <ProtectedLayout>
-                  <BillingPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/appointments"
-              element={
-                <ProtectedLayout>
-                  <AppointmentsPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/admin/reports"
-              element={
-                <ProtectedLayout>
-                  <ReportsPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/patient-portal"
-              element={
-                <ProtectedLayout>
-                  <PatientPortalPage />
-                </ProtectedLayout>
-              }
-            />
-            <Route
-              path="/admin/audit-logs"
-              element={
-                <ProtectedLayout>
-                  <AdminDashboardPage />
-                </ProtectedLayout>
-              }
-            />
-
-            <Route path="/portfolio" element={<PortfolioPage />} />
-            <Route path="/" element={<PortfolioPage />} />
-            <Route path="/app" element={<RootRedirect />} />
-            <Route path="*" element={<RootRedirect />} />
-          </Routes>
-        </Router>
-      </SocketProvider>
-    </AuthProvider>
-  );
-};
+export const App: React.FC = () => (
+  <AuthProvider>
+    <SocketProvider>
+      <Router>
+        <PageError><Suspense fallback={<Opening />}><Routes>
+          <Route path="/login" element={<LoginPage />} />
+          <Route element={<Workspace />}>
+            <Route path="/flow" element={<FlowBoardPage />} />
+            <Route path="/admin/dashboard" element={<AdminDashboardPage />} />
+            <Route path="/admin/audit-logs" element={<AdminDashboardPage />} />
+            <Route path="/admin/reports" element={<ReportsPage />} />
+            <Route path="/admin/ministry-report" element={<MinistryReportPage />} />
+            <Route path="/reception" element={<ReceptionPage />} />
+            <Route path="/triage" element={<NurseTriagePage />} />
+            <Route path="/doctor" element={<DoctorDashboardPage />} />
+            <Route path="/laboratory" element={<LaboratoryPage />} />
+            <Route path="/radiology" element={<RadiologyPage />} />
+            <Route path="/pharmacy" element={<PharmacyPage />} />
+            <Route path="/inpatient" element={<InpatientPage />} />
+            <Route path="/billing" element={<BillingPage />} />
+            <Route path="/appointments" element={<AppointmentsPage />} />
+            <Route path="/patient-portal" element={<PatientPortalPage />} />
+          </Route>
+          <Route path="/display" element={<DisplayPage />} />
+          <Route path="/portfolio" element={<PortfolioPage />} />
+          <Route path="/" element={<PortfolioPage />} />
+          <Route path="*" element={<RootRedirect />} />
+        </Routes></Suspense></PageError>
+      </Router>
+      <Toaster />
+    </SocketProvider>
+  </AuthProvider>
+);
 
 export default App;

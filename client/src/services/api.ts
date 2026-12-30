@@ -8,6 +8,10 @@ import {
   ILaboratoryOrder,
   IRadiologyOrder,
   IPrescription,
+  IPrescriptionItem,
+  ISafetyAlert,
+  IPatientChart,
+  IPendingTreatment,
   IMedicine,
   IInvoice,
   IAppointment,
@@ -15,12 +19,23 @@ import {
   IAdminStats,
   IAuditLog,
   IPayrollRecord,
-  IPayrollSummary
+  IPayrollSummary,
+  IAnalyteReference,
+  IDisplay,
+  IDoseRecord,
+  IDueDose,
+  IMinistryReport,
+  IReminders,
+  IRoomCall,
+  IWardMedicine,
+  IWardMedicineDraft
 } from '../types';
 
 const API_BASE_URL = import.meta.env.VITE_API_URL 
   ? (import.meta.env.VITE_API_URL.endsWith('/api') ? import.meta.env.VITE_API_URL : `${import.meta.env.VITE_API_URL}/api`)
   : (import.meta.env.PROD ? 'https://madcare.onrender.com/api' : 'http://localhost:5000/api');
+
+export const SOCKET_URL: string = import.meta.env.VITE_SOCKET_URL || (import.meta.env.PROD ? 'https://madcare.onrender.com' : '');
 
 const api = axios.create({
   baseURL: API_BASE_URL,
@@ -62,7 +77,13 @@ export const recordVitalsApi = (data: Partial<IVitalSigns>) => api.post<IVitalSi
 export const getVitalsByVisitApi = (visitId: string) => api.get<IVitalSigns>(`/vitals/visit/${visitId}`);
 
 // Consultations
-export const createConsultationApi = (data: Partial<IConsultation>) => api.post<IConsultation>('/consultations', data);
+export const saveVisitNoteApi = (visitId: string, data: Partial<IConsultation>) => api.put<IConsultation>(`/consultations/visit/${visitId}`, data);
+export const completeVisitApi = (visitId: string, finishWithOpenOrders = false) =>
+  api.post<{ visit: IVisit; note: IConsultation }>(`/consultations/visit/${visitId}/complete`, { finishWithOpenOrders });
+export const getPatientChartApi = (patientId: string) => api.get<IPatientChart>(`/patients/${patientId}/chart`);
+export const getMyChartApi = () => api.get<IPatientChart>('/portal/me');
+export const getPendingTreatmentsApi = () => api.get<IPendingTreatment[]>('/treatments/pending');
+export const completeTreatmentApi = (visitId: string, treatmentId: string) => api.patch<IConsultation>(`/treatments/${visitId}/${treatmentId}/done`);
 export const getConsultationByVisitApi = (visitId: string) => api.get<IConsultation>(`/consultations/visit/${visitId}`);
 
 // Lab
@@ -70,6 +91,9 @@ export const createLabOrderApi = (data: Partial<ILaboratoryOrder>) => api.post<I
 export const getLabOrdersApi = () => api.get<ILaboratoryOrder[]>('/laboratory/orders');
 export const payLabOrderApi = (id: string, data?: { paymentMethod?: string; paidAmount?: number }) => api.patch<ILaboratoryOrder>(`/laboratory/orders/${id}/pay`, data || {});
 export const submitLabResultsApi = (id: string, data: { tests: any[]; comments?: string }) => api.put<ILaboratoryOrder>(`/laboratory/orders/${id}/results`, data);
+export const getLabReferenceApi = (tests: string[]) => api.get<Record<string, IAnalyteReference[]>>('/laboratory/reference', { params: { tests: tests.join('|') } });
+export const getCriticalResultsApi = () => api.get<ILaboratoryOrder[]>('/laboratory/critical');
+export const acknowledgeCriticalApi = (id: string) => api.post<ILaboratoryOrder>(`/laboratory/orders/${id}/acknowledge`);
 
 // Radiology
 export const createRadiologyOrderApi = (data: Partial<IRadiologyOrder>) => api.post<IRadiologyOrder>('/radiology/orders', data);
@@ -78,6 +102,9 @@ export const payRadiologyOrderApi = (id: string, data?: { paymentMethod?: string
 export const submitRadiologyReportApi = (id: string, data: { findings: string; impression: string; imageUrl?: string }) => api.put<IRadiologyOrder>(`/radiology/orders/${id}/report`, data);
 
 // Pharmacy
+export const previewPrescriptionApi = (patientId: string, items: IPrescriptionItem[]) =>
+  api.post<{ items: IPrescriptionItem[]; alerts: ISafetyAlert[]; activeMedicines: string[] }>('/pharmacy/prescriptions/preview', { patientId, items });
+export const cancelPrescriptionApi = (id: string, reason: string) => api.patch<IPrescription>(`/pharmacy/prescriptions/${id}/cancel`, { reason });
 export const createPrescriptionApi = (data: Partial<IPrescription>) => api.post<IPrescription>('/pharmacy/prescriptions', data);
 export const getPrescriptionsApi = () => api.get<IPrescription[]>('/pharmacy/prescriptions');
 export const dispensePrescriptionApi = (id: string) => api.patch<IPrescription>(`/pharmacy/prescriptions/${id}/dispense`);
@@ -89,7 +116,20 @@ export const restockMedicineApi = (id: string, data: { quantityToAdd: number; ba
 export const getAdmissionsApi = () => api.get<IAdmission[]>('/admissions');
 export const createAdmissionApi = (data: Partial<IAdmission>) => api.post<IAdmission>('/admissions', data);
 export const addNursingNoteApi = (id: string, note: string) => api.post<IAdmission>(`/admissions/${id}/nursing-note`, { note });
-export const dischargeAdmissionApi = (id: string) => api.patch<IAdmission>(`/admissions/${id}/discharge`);
+export const dischargeAdmissionApi = (id: string, data: { outcome: string; diagnosis: string; diagnosisCode?: string }) => api.patch<IAdmission>(`/admissions/${id}/discharge`, data);
+
+// Ward medicines
+export const getDueDosesApi = () => api.get<IDueDose[]>('/ward/doses/due');
+export const getWardMedicinesApi = (admissionId: string, from: string, to: string) =>
+  api.get<{ allergies: string[]; orders: IWardMedicine[] }>(`/admissions/${admissionId}/medicines`, { params: { from, to } });
+export const previewWardMedicineApi = (admissionId: string, data: IWardMedicineDraft) => api.post<{ alerts: ISafetyAlert[]; current: string[] }>(`/admissions/${admissionId}/medicines/preview`, data);
+export const orderWardMedicineApi = (admissionId: string, data: IWardMedicineDraft) => api.post<IWardMedicine>(`/admissions/${admissionId}/medicines`, data);
+export const stopWardMedicineApi = (orderNo: string, reason: string) => api.patch<IWardMedicine>(`/ward/medicines/${orderNo}/stop`, { reason });
+export const recordDoseApi = (orderNo: string, data: { status: string; reason?: string; scheduledFor?: string; correct?: boolean }) => api.post<IDoseRecord>(`/ward/medicines/${orderNo}/doses`, data);
+
+// Waiting-room screen
+export const callPatientApi = (visitId: string, room: string) => api.post<IRoomCall>(`/visits/${visitId}/call`, { room });
+export const getDisplayApi = () => api.get<IDisplay>('/public/display');
 
 // Billing
 export const createInvoiceApi = (data: Partial<IInvoice>) => api.post<IInvoice>('/billing/invoices', data);
@@ -101,7 +141,12 @@ export const getAppointmentsApi = () => api.get<IAppointment[]>('/appointments')
 export const createAppointmentApi = (data: Partial<IAppointment>) => api.post<IAppointment>('/appointments', data);
 export const createPublicAppointmentApi = (data: any) => api.post<IAppointment>('/public/appointments', data);
 
+// Appointment reminders
+export const getRemindersApi = () => api.get<IReminders>('/reminders');
+export const runRemindersApi = () => api.post<{ sent: number; failed: number }>('/reminders/run');
+
 // Admin & Reports
+export const getMinistryReportApi = (from: string, to: string) => api.get<IMinistryReport>('/reports/ministry', { params: { from, to } });
 export const getAdminStatsApi = () => api.get<IAdminStats>('/admin/stats');
 export const getAuditLogsApi = () => api.get<IAuditLog[]>('/admin/audit-logs');
 export const getUsersApi = () => api.get<IUser[]>('/admin/users');

@@ -1,132 +1,73 @@
 import React from 'react';
 import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  Home,
-  Users,
-  ClipboardCheck,
-  User,
-  FlaskConical,
-  Layers,
-  ShoppingBag,
-  CreditCard,
-  Calendar,
-  Building2,
-  FileBarChart,
-  ShieldCheck,
-  LogOut,
-  Globe
+  LayoutDashboard, Users, ClipboardCheck, Stethoscope, FlaskConical, ScanLine, Pill, CreditCard, CalendarDays, BedDouble, FileBarChart, ShieldCheck,
+  LogOut, Globe, HeartPulse, Route as RouteIcon, X, Landmark, Tv
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
+import { canOpen, roleName } from '../utils/roleRoutes';
 
-export const Sidebar: React.FC = () => {
+const GROUPS = [
+  { title: 'Patient care', items: [
+    { name: 'Patient flow', path: '/flow', icon: RouteIcon },
+    { name: 'Reception', path: '/reception', icon: Users },
+    { name: 'Appointments', path: '/appointments', icon: CalendarDays },
+    { name: 'Triage and treatment', path: '/triage', icon: ClipboardCheck },
+    { name: 'Doctor', path: '/doctor', icon: Stethoscope },
+    { name: 'Wards', path: '/inpatient', icon: BedDouble },
+    { name: 'My health record', path: '/patient-portal', icon: HeartPulse }
+  ] },
+  { title: 'Tests and medicines', items: [
+    { name: 'Laboratory', path: '/laboratory', icon: FlaskConical },
+    { name: 'Radiology', path: '/radiology', icon: ScanLine },
+    { name: 'Pharmacy', path: '/pharmacy', icon: Pill }
+  ] },
+  { title: 'Office', items: [
+    { name: 'Billing', path: '/billing', icon: CreditCard },
+    { name: 'Dashboard', path: '/admin/dashboard', icon: LayoutDashboard },
+    { name: 'Reports', path: '/admin/reports', icon: FileBarChart },
+    { name: 'Ministry report', path: '/admin/ministry-report', icon: Landmark },
+    { name: 'Audit log', path: '/admin/audit-logs', icon: ShieldCheck }
+  ] }
+];
+
+export const Sidebar: React.FC<{ open: boolean; onClose: () => void }> = ({ open, onClose }) => {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
-
-  const handleLogout = () => {
-    logout();
-    navigate('/login');
-  };
-
-  const navItems = [
-    { name: 'Public Hospital Website', path: '/portfolio', roles: ['super_admin', 'admin', 'receptionist', 'nurse', 'doctor', 'lab_tech', 'radiologist', 'pharmacist', 'cashier', 'patient'], icon: Globe },
-    { name: 'Dashboard', path: '/admin/dashboard', roles: ['super_admin', 'admin'], icon: Home },
-    { name: 'Card Room & Reception', path: '/reception', roles: ['super_admin', 'admin', 'receptionist'], icon: Users },
-    { name: 'Nurse Triage', path: '/triage', roles: ['super_admin', 'admin', 'nurse'], icon: ClipboardCheck },
-    { name: 'Doctor Consultation', path: '/doctor', roles: ['super_admin', 'admin', 'doctor'], icon: User },
-    { name: 'Laboratory', path: '/laboratory', roles: ['super_admin', 'admin', 'lab_tech', 'doctor'], icon: FlaskConical },
-    { name: 'Radiology (DICOM)', path: '/radiology', roles: ['super_admin', 'admin', 'radiologist', 'doctor'], icon: Layers },
-    { name: 'Pharmacy & Stock', path: '/pharmacy', roles: ['super_admin', 'admin', 'pharmacist', 'doctor'], icon: ShoppingBag },
-    { name: 'Inpatient Wards', path: '/inpatient', roles: ['super_admin', 'admin', 'doctor', 'nurse'], icon: Building2 },
-    { name: 'Billing & Cashier', path: '/billing', roles: ['super_admin', 'admin', 'cashier', 'accountant'], icon: CreditCard },
-    { name: 'Appointments Desk', path: '/appointments', roles: ['super_admin', 'admin', 'receptionist', 'doctor', 'patient'], icon: Calendar },
-    { name: 'Reports & Export', path: '/admin/reports', roles: ['super_admin', 'admin', 'accountant'], icon: FileBarChart },
-    { name: 'Patient Portal', path: '/patient-portal', roles: ['super_admin', 'admin', 'patient'], icon: User },
-    { name: 'Audit Logs', path: '/admin/audit-logs', roles: ['super_admin', 'admin'], icon: ShieldCheck }
-  ];
-
-  const filteredNavItems = navItems.filter(item => {
-    if (!user) return false;
-    if (user.role === 'super_admin' || user.role === 'admin') return true;
-    return item.roles.includes(user.role);
-  });
+  if (!user) return null;
+  const groups = GROUPS.map(g => ({ ...g, items: g.items.filter(i => canOpen(user.role, i.path)) })).filter(g => g.items.length);
 
   return (
-    <aside className="w-64 bg-white border-r border-border-gray min-h-screen flex flex-col justify-between p-4 selection:bg-soft-aqua">
-      <div>
-        {/* Brand Header */}
-        <div className="flex items-center gap-3 px-3 py-4 mb-6 border-b border-border-gray">
-          <div className="w-10 h-10 rounded-xl bg-deep-navy flex items-center font-black justify-center text-soft-aqua text-xl shadow-md">
-            M+
-          </div>
-          <div>
-            <h1 className="font-extrabold text-deep-navy text-lg tracking-tight">MediCare</h1>
-            <p className="text-xs text-muted-navy font-medium">Hospital Information System</p>
-          </div>
+    <>
+      <div className={`fixed inset-0 z-40 bg-deep-navy/50 lg:hidden transition-opacity duration-200 ${open ? '' : 'opacity-0 pointer-events-none'}`} onClick={onClose} />
+      <aside className={`fixed lg:sticky top-0 left-0 z-50 lg:z-auto h-screen w-60 shrink-0 bg-deep-navy text-white flex flex-col transition-[transform,visibility] duration-200 ease-out lg:translate-x-0 lg:visible ${open ? 'translate-x-0' : '-translate-x-full invisible'}`}>
+        <div className="flex items-center gap-3 px-5 h-16 shrink-0">
+          <svg viewBox="0 0 32 32" className="w-8 h-8" aria-hidden="true"><rect width="32" height="32" rx="8" fill="#79CFC5" /><path d="M13 7h6v6h6v6h-6v6h-6v-6H7v-6h6z" fill="#17324D" /></svg>
+          <span className="font-bold text-lg flex-1">MediCare</span>
+          <button className="lg:hidden p-1.5" aria-label="Close menu" onClick={onClose}><X className="w-5 h-5" /></button>
         </div>
-
-        {/* Navigation Menu */}
-        <nav className="space-y-1">
-          {filteredNavItems.map(item => {
-            const Icon = item.icon;
-            return (
-              <NavLink
-                key={item.path}
-                to={item.path}
-                className={({ isActive }) =>
-                  `flex items-center gap-3 px-3.5 py-2.5 rounded-xl font-medium text-sm transition-all ${
-                    isActive
-                      ? 'bg-soft-aqua/25 text-deep-navy font-bold shadow-sm'
-                      : 'text-muted-navy hover:bg-soft-gray hover:text-deep-navy'
-                  }`
-                }
-              >
-                <Icon className="w-5 h-5 flex-shrink-0 text-deep-navy" />
-                <span>{item.name}</span>
-              </NavLink>
-            );
-          })}
-        </nav>
-      </div>
-
-      {/* User Footer Profile Card with Logout & Credits */}
-      <div className="space-y-2">
-        {user && (
-          <div className="p-3 bg-aqua-mist rounded-xl border border-soft-aqua/30 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2.5 overflow-hidden">
-              <div className="w-8 h-8 rounded-full bg-deep-navy text-soft-aqua font-bold flex items-center justify-center text-xs shadow shrink-0">
-                {user.name.charAt(0)}
-              </div>
-              <div className="overflow-hidden">
-                <h4 className="text-xs font-bold text-deep-navy truncate">{user.name}</h4>
-                <p className="text-[10px] font-semibold text-muted-navy uppercase tracking-wider truncate">
-                  {user.role.replace('_', ' ')}
-                </p>
-              </div>
+        <nav className="flex-1 overflow-y-auto px-3 py-2 space-y-5" aria-label="Main">
+          {groups.map(g => (
+            <div key={g.title}>
+              {groups.length > 1 && <p className="px-3 pb-1 text-2xs text-white/70">{g.title}</p>}
+              {g.items.map(({ name, path, icon: Icon }) => (
+                <NavLink key={path} to={path} className={({ isActive }) => `flex items-center gap-3 px-3 py-2 rounded-xl text-sm focus-visible:!outline-white ${isActive ? 'bg-white text-deep-navy font-bold' : 'text-white/90 hover:bg-white/10'}`}>
+                  <Icon className="w-[18px] h-[18px] shrink-0" />{name}
+                </NavLink>
+              ))}
             </div>
-
-            <button
-              onClick={handleLogout}
-              className="p-1.5 text-muted-navy hover:text-rose-700 hover:bg-rose-50 rounded-lg transition-colors shrink-0"
-              title="Log Out of MediCare"
-            >
-              <LogOut className="w-4 h-4" />
-            </button>
+          ))}
+        </nav>
+        <div className="p-3 border-t border-white/15 shrink-0">
+          <div className="flex items-center gap-2 px-2 pb-2">
+            <div className="flex-1 min-w-0"><p className="text-sm font-bold truncate">{user.name}</p><p className="text-2xs text-white/75">{roleName(user.role)}</p></div>
+            <button onClick={() => { logout(); navigate('/login'); }} className="p-2 rounded-lg hover:bg-white/10 focus-visible:!outline-white" aria-label="Sign out" title="Sign out"><LogOut className="w-[18px] h-[18px]" /></button>
           </div>
-        )}
-
-        {/* Developer Attribution */}
-        <div className="px-2 text-center text-[10px] text-muted-navy">
-          <span>Developed by <strong className="text-deep-navy">Tobya</strong> • </span>
-          <a
-            href="https://dagimbekelebunera.vercel.app/"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-emerald-700 hover:underline font-bold"
-          >
-            Dagim Bekele ↗
-          </a>
+          <NavLink to="/portfolio" className="flex items-center gap-2 px-2 py-1 text-2xs text-white/75 hover:text-white"><Globe className="w-3.5 h-3.5" />Hospital website</NavLink>
+          {user.role !== 'patient' && <a href="/display" target="_blank" rel="noopener" className="flex items-center gap-2 px-2 py-1 text-2xs text-white/75 hover:text-white"><Tv className="w-3.5 h-3.5" />Waiting-room screen</a>}
+          <p className="px-2 pt-1 text-2xs text-white/75">Built by Tobya and <a className="underline hover:text-white" href="https://dagimbekelebunera.vercel.app/" target="_blank" rel="noopener noreferrer">Dagim Bekele</a></p>
         </div>
-      </div>
-    </aside>
+      </aside>
+    </>
   );
 };

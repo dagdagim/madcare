@@ -1,129 +1,75 @@
-import React, { useState, useEffect } from 'react';
-import { getPatientByIdApi, getLabOrdersApi, getPrescriptionsApi } from '../services/api';
-import { Patient, Visit, LaboratoryOrder, Prescription } from '../types';
-import { User, TestTube, Pill } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { getMyChartApi } from '../services/api';
+import { PatientChart } from '../types';
+import { StatusBadge } from '../components/StatusBadge';
+import { CarePathway } from '../components/CarePathway';
+import { VisitSummary } from '../components/VisitSummary';
+import { directions, directionsAm } from '../clinical/directions';
+import { hospitalDate } from '../clinical/hospitalDay';
+import { errorText } from '../utils/notify';
+import { LabResult, ScanResult } from './doctor/TestsTab';
+
+const day = (d: string) => new Date(d.length === 10 ? `${d}T00:00` : d).toLocaleDateString(undefined, { dateStyle: 'medium' });
 
 export const PatientPortalPage: React.FC = () => {
-  const [patientData, setPatientData] = useState<{ patient: Patient; visits: Visit[] } | null>(null);
-  const [labOrders, setLabOrders] = useState<LaboratoryOrder[]>([]);
-  const [prescriptions, setPrescriptions] = useState<Prescription[]>([]);
-  const [loading, setLoading] = useState(true);
+  const [chart, setChart] = useState<PatientChart | null>(null);
+  const [error, setError] = useState('');
+  const [openVisit, setOpenVisit] = useState('');
 
   useEffect(() => {
-    const fetchPatientPortal = async () => {
-      try {
-        setLoading(true);
-        const pRes = await getPatientByIdApi('MC-2026-000245');
-        setPatientData(pRes.data);
-
-        const lRes = await getLabOrdersApi();
-        setLabOrders(lRes.data.filter((o: any) => o.patientId === 'MC-2026-000245'));
-
-        const rxRes = await getPrescriptionsApi();
-        setPrescriptions(rxRes.data.filter((r: any) => r.patientId === 'MC-2026-000245'));
-      } catch (err) {
-        console.error('Fetch patient portal error:', err);
-      } finally {
-        setLoading(false);
-      }
-    };
-    fetchPatientPortal();
+    getMyChartApi().then(res => setChart(res.data)).catch(err => setError(errorText(err, 'Your record could not be loaded.')));
   }, []);
 
+  if (error) return <div className="p-6"><p className="card p-6 text-sm">{error}</p></div>;
+  if (!chart) return <p className="p-10 text-center text-sm text-muted-navy">Opening your record…</p>;
+
+  const { patient } = chart;
+  const current = chart.visits.find(v => v.status !== 'DISCHARGED');
+  const medicines = chart.prescriptions.filter(rx => rx.status !== 'CANCELLED');
+  const labs = chart.labOrders.filter(o => o.orderStatus === 'COMPLETED');
+  const scans = chart.radiologyOrders.filter(o => o.orderStatus === 'COMPLETED');
+  const today = hospitalDate();
+  const upcoming = chart.appointments.filter(a => a.date >= today && !['Completed', 'Cancelled'].includes(a.status));
+  const summaryVisit = chart.visits.find(v => v.visitId === openVisit);
+  const summaryNote = chart.notes.find(n => n.visitId === openVisit);
+
   return (
-    <div className="p-6 space-y-6">
-      {/* Banner */}
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-border-gray flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold text-deep-navy flex items-center gap-2">
-            <User className="w-6 h-6 text-soft-aqua" />
-            <span>Personal Patient Health Portal</span>
-          </h1>
-          <p className="text-xs text-muted-navy mt-1">
-            Secure patient access to view official medical records, laboratory results, active prescriptions, and appointments.
-          </p>
-        </div>
+    <div className="p-4 md:p-6 space-y-5 max-w-5xl">
+      <div><h1 className="text-2xl font-bold">{patient.fullName}</h1><p className="hint">{patient.patientId}, {patient.age} years, {patient.gender}{patient.bloodGroup && !/pending|unknown/i.test(patient.bloodGroup) ? `, blood group ${patient.bloodGroup}` : ''}</p></div>
+      {current && <section className="card p-4 md:p-5 space-y-3"><div className="flex flex-wrap justify-between gap-2"><h2 className="font-bold">Your visit today, token {current.queueToken}</h2><StatusBadge status={current.status} /></div><CarePathway status={current.status} /></section>}
+
+      <div className="grid md:grid-cols-2 gap-5 items-start">
+        <section className="card p-4 md:p-5"><h2 className="font-bold mb-2">Appointments</h2>
+          {upcoming.map(a => <div key={a.appointmentId} className="py-2 border-t border-border-gray text-sm"><p className="font-semibold">{day(a.date)}, {a.timeSlot}</p><p className="text-muted-navy">{a.doctorName}, {a.reason}</p></div>)}
+          {!upcoming.length && <p className="text-sm text-muted-navy">You have no appointments coming up.</p>}
+        </section>
+        <section className="card p-4 md:p-5"><h2 className="font-bold mb-2">Allergies and conditions</h2>
+          <p className="text-sm"><strong>Allergies:</strong> {patient.allergies?.join(', ') || 'None recorded'}</p><p className="text-sm mt-1"><strong>Long-term conditions:</strong> {patient.chronicConditions?.join(', ') || 'None recorded'}</p>
+          <p className="hint mt-2">Tell reception if anything here is wrong or missing.</p>
+        </section>
       </div>
 
-      {loading ? (
-        <div className="bg-white p-12 text-center text-muted-navy rounded-2xl border border-border-gray shadow-sm">
-          Loading personal health records...
-        </div>
-      ) : patientData && (
-        <div className="space-y-6">
-          {/* Personal Details Card */}
-          <div className="bg-white p-6 rounded-2xl shadow-sm border border-border-gray flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <div>
-              <span className="font-mono text-xs font-bold text-deep-navy bg-soft-aqua/20 px-2.5 py-1 rounded">
-                {patientData.patient.patientId}
-              </span>
-              <h2 className="text-2xl font-bold text-deep-navy mt-2">{patientData.patient.fullName}</h2>
-              <p className="text-xs text-muted-navy mt-1">
-                {patientData.patient.age} Yrs • {patientData.patient.gender} • Blood Group: <strong className="text-red-600">{patientData.patient.bloodGroup}</strong>
-              </p>
-            </div>
+      <section className="card p-4 md:p-5"><h2 className="font-bold mb-2">Medicines / መድኃኒቶች</h2>
+        {medicines.map(rx => <div key={rx.prescriptionId} className="py-3 border-t border-border-gray text-sm space-y-2">
+          <p className="flex justify-between gap-2 hint"><span>{day(rx.createdAt)}, {rx.doctorName}</span><StatusBadge status={rx.status} /></p>
+          {rx.items.map((m, i) => <div key={i}><p className="font-semibold">{m.medicineName}</p><p>{directions(m)} {m.instructions}</p>{directionsAm(m) && <p lang="am">{directionsAm(m)}</p>}</div>)}
+        </div>)}
+        {!medicines.length && <p className="text-sm text-muted-navy">No medicines have been prescribed.</p>}
+      </section>
 
-            <div className="text-right text-xs space-y-1">
-              <p className="text-muted-navy">Emergency Contact:</p>
-              <p className="font-bold text-deep-navy">{patientData.patient.emergencyContactName}</p>
-              <p className="text-muted-navy">{patientData.patient.emergencyContactPhone}</p>
-            </div>
-          </div>
+      <section className="space-y-3"><h2 className="font-bold">Test results</h2>
+        {labs.map(o => <LabResult key={o.orderId} order={o} forPatient />)}{scans.map(o => <ScanResult key={o.orderId} order={o} />)}
+        {!labs.length && !scans.length && <p className="card p-4 text-sm text-muted-navy">No results yet.</p>}
+        {(labs.length > 0 || scans.length > 0) && <p className="hint">Ask your doctor what a result means for you before changing any treatment.</p>}
+      </section>
 
-          {/* Content Tabs Grid */}
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            {/* Lab Results */}
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-border-gray space-y-3">
-              <h3 className="text-xs font-bold text-deep-navy uppercase flex items-center gap-2 border-b pb-3">
-                <TestTube className="w-4 h-4 text-purple-600" />
-                <span>My Laboratory Reports</span>
-              </h3>
-              {labOrders.length === 0 ? (
-                <p className="text-xs text-muted-navy p-3">No laboratory test orders on record.</p>
-              ) : (
-                labOrders.map(lab => (
-                  <div key={lab._id} className="p-3 bg-soft-gray rounded-xl space-y-1 text-xs">
-                    <div className="flex justify-between font-bold text-deep-navy">
-                      <span>Order: {lab.orderId}</span>
-                      <span className="text-emerald-700">{lab.orderStatus}</span>
-                    </div>
-                    {lab.tests.map((t, idx) => (
-                      <p key={idx} className="text-muted-navy">
-                        • {t.testName}: <strong className="text-deep-navy">{t.resultValue || 'Pending'}</strong>
-                      </p>
-                    ))}
-                  </div>
-                ))
-              )}
-            </div>
-
-            {/* Prescriptions */}
-            <div className="bg-white p-5 rounded-2xl shadow-sm border border-border-gray space-y-3">
-              <h3 className="text-xs font-bold text-deep-navy uppercase flex items-center gap-2 border-b pb-3">
-                <Pill className="w-4 h-4 text-teal-600" />
-                <span>My Prescriptions</span>
-              </h3>
-              {prescriptions.length === 0 ? (
-                <p className="text-xs text-muted-navy p-3">No active prescriptions on record.</p>
-              ) : (
-                prescriptions.map(rx => (
-                  <div key={rx._id} className="p-3 bg-soft-gray rounded-xl space-y-1 text-xs">
-                    <div className="flex justify-between font-bold text-deep-navy">
-                      <span>Rx: {rx.prescriptionId}</span>
-                      <span className="text-indigo-700">{rx.status}</span>
-                    </div>
-                    {rx.items.map((item, idx) => (
-                      <p key={idx} className="text-muted-navy">
-                        • {item.medicineName} — {item.dose} ({item.frequency})
-                      </p>
-                    ))}
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
-      )}
+      <section className="card p-4 md:p-5"><h2 className="font-bold mb-2">Past visits</h2>
+        {chart.visits.map(v => { const note = chart.notes.find(n => n.visitId === v.visitId && n.status === 'SIGNED'); return (
+          <div key={v.visitId} className="py-2.5 border-t border-border-gray text-sm flex flex-wrap items-center justify-between gap-2"><span><strong>{day(v.registrationDate)}</strong><span className="block text-muted-navy">{note?.primaryDiagnosis || v.reasonForVisit}</span></span>
+            {note ? <button className="btn btn-sm btn-quiet" onClick={() => setOpenVisit(v.visitId)}>Open summary</button> : <StatusBadge status={v.status} />}</div>); })}
+        {!chart.visits.length && <p className="text-sm text-muted-navy">No visits yet.</p>}
+      </section>
+      {summaryVisit && summaryNote && <VisitSummary patient={patient} visit={summaryVisit} note={summaryNote} onClose={() => setOpenVisit('')} prescriptions={chart.prescriptions.filter(x => x.visitId === openVisit)} labOrders={chart.labOrders.filter(x => x.visitId === openVisit)} radiologyOrders={chart.radiologyOrders.filter(x => x.visitId === openVisit)} />}
     </div>
   );
 };

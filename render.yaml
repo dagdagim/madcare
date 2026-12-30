@@ -12,3 +12,6 @@ services:
         value: 5000
       - key: JWT_SECRET
         generateValue: true
+      # The PostgreSQL address. Typed in on Render, never written here.
+      - key: DATABASE_URL
+        sync: false

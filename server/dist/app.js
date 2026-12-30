@@ -3,16 +3,16 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
     return (mod && mod.__esModule) ? mod : { "default": mod };
 };
 Object.defineProperty(exports, "__esModule", { value: true });
+require("dotenv/config");
 const express_1 = __importDefault(require("express"));
 const http_1 = __importDefault(require("http"));
 const socket_io_1 = require("socket.io");
 const cors_1 = __importDefault(require("cors"));
-const dotenv_1 = __importDefault(require("dotenv"));
-const db_1 = require("./config/db");
+const client_1 = require("./db/client");
 const seedData_1 = require("./seed/seedData");
 const socketHandler_1 = require("./sockets/socketHandler");
 const apiRoutes_1 = __importDefault(require("./routes/apiRoutes"));
-dotenv_1.default.config();
+const reminderControllers_1 = require("./controllers/reminderControllers");
 const app = (0, express_1.default)();
 const server = http_1.default.createServer(app);
 const io = new socket_io_1.Server(server, {
@@ -34,27 +34,22 @@ app.get('/health', (req, res) => {
 const PORT = process.env.PORT || 5000;
 const startServer = async () => {
     try {
-        // Start listening on port immediately
-        server.listen(PORT, async () => {
-            console.log(`=======================================================`);
-            console.log(`   MediCare HIMS API Server running on port ${PORT}`);
-            console.log(`   Health Check: http://localhost:${PORT}/health`);
-            console.log(`=======================================================`);
-            // Connect to MongoDB Atlas & seed initial data safely
-            try {
-                const connected = await (0, db_1.connectDB)();
-                if (connected) {
-                    await (0, seedData_1.seedDatabase)();
-                }
-            }
-            catch (dbErr) {
-                console.warn('[Database] Initial connection error, continuing on in-memory store:', dbErr);
-            }
-        });
+        // Nobody can sign in before the database answers, so no record can be lost while it starts.
+        await (0, client_1.connectDB)();
+        if ((0, client_1.isDemo)() || process.env.SEED_DEMO_DATA === 'true')
+            await (0, seedData_1.seedDatabase)();
     }
     catch (error) {
-        console.error('Failed to start MediCare server:', error);
+        console.error('[Database] The server did not start:', error.cause?.message || error.message);
         process.exit(1);
     }
+    server.listen(PORT, () => console.log(`MediCare server is running on port ${PORT}. Health check: http://localhost:${PORT}/health`));
+    (0, reminderControllers_1.startReminders)();
 };
+process.on('uncaughtException', (err) => {
+    console.error('[Process] Uncaught Exception:', err);
+});
+process.on('unhandledRejection', (reason, promise) => {
+    console.error('[Process] Unhandled Rejection at:', promise, 'reason:', reason);
+});
 startServer();

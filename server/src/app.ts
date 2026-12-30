@@ -1,14 +1,14 @@
+import 'dotenv/config';
 import express from 'express';
 import http from 'http';
 import { Server as SocketIOServer } from 'socket.io';
 import cors from 'cors';
-import dotenv from 'dotenv';
-import { connectDB } from './config/db';
+
+import { connectDB, isDemo } from './db/client';
 import { seedDatabase } from './seed/seedData';
 import { initSocket } from './sockets/socketHandler';
 import apiRoutes from './routes/apiRoutes';
-
-dotenv.config();
+import { startReminders } from './controllers/reminderControllers';
 
 const app = express();
 const server = http.createServer(app);
@@ -38,27 +38,23 @@ const PORT = process.env.PORT || 5000;
 
 const startServer = async () => {
   try {
-    // Start listening on port immediately
-    server.listen(PORT, async () => {
-      console.log(`=======================================================`);
-      console.log(`   MediCare HIMS API Server running on port ${PORT}`);
-      console.log(`   Health Check: http://localhost:${PORT}/health`);
-      console.log(`=======================================================`);
-
-      // Connect to MongoDB Atlas & seed initial data safely
-      try {
-        const connected = await connectDB();
-        if (connected) {
-          await seedDatabase();
-        }
-      } catch (dbErr) {
-        console.warn('[Database] Initial connection error, continuing on in-memory store:', dbErr);
-      }
-    });
-  } catch (error) {
-    console.error('Failed to start MediCare server:', error);
+    // Nobody can sign in before the database answers, so no record can be lost while it starts.
+    await connectDB();
+    if (isDemo() || process.env.SEED_DEMO_DATA === 'true') await seedDatabase();
+  } catch (error: any) {
+    console.error('[Database] The server did not start:', error.cause?.message || error.message);
     process.exit(1);
   }
+  server.listen(PORT, () => console.log(`MediCare server is running on port ${PORT}. Health check: http://localhost:${PORT}/health`));
+  startReminders();
 };
+
+process.on('uncaughtException', (err) => {
+  console.error('[Process] Uncaught Exception:', err);
+});
+
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[Process] Unhandled Rejection at:', promise, 'reason:', reason);
+});
 
 startServer();

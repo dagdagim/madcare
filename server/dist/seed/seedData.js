@@ -5,10 +5,17 @@ var __importDefault = (this && this.__importDefault) || function (mod) {
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.seedDatabase = void 0;
 const bcryptjs_1 = __importDefault(require("bcryptjs"));
-const Schemas_1 = require("../models/Schemas");
+const repo_1 = require("../config/repo");
+const addAll = async (repo, rows) => {
+    const added = [];
+    for (const row of rows)
+        added.push(await repo.create(row));
+    return added;
+};
+/** Demo staff all use the same known password, so this must never run on a live database. */
 const seedDatabase = async () => {
     try {
-        const existingUsers = await Schemas_1.User.countDocuments();
+        const existingUsers = await repo_1.repos.users.count();
         if (existingUsers > 0) {
             console.log('[Seeder] Database already contains data. Skipping seeding.');
             return;
@@ -17,7 +24,7 @@ const seedDatabase = async () => {
         const salt = await bcryptjs_1.default.genSalt(10);
         const passwordHash = await bcryptjs_1.default.hash('password123', salt);
         // 1. Users
-        const users = await Schemas_1.User.insertMany([
+        const users = await addAll(repo_1.repos.users, [
             { name: 'Dr. Samuel Vance (Admin)', email: 'admin@medcare.com', passwordHash, role: 'super_admin', department: 'Administration' },
             { name: 'Card Room Receptionist', email: 'receptionist@medcare.com', passwordHash, role: 'receptionist', department: 'Reception' },
             { name: 'Nurse Clara Barton', email: 'nurse@medcare.com', passwordHash, role: 'nurse', department: 'Triage / Outpatient' },
@@ -30,7 +37,7 @@ const seedDatabase = async () => {
             { name: 'Helen Vance (Patient)', email: 'patient@medcare.com', passwordHash, role: 'patient' }
         ]);
         // 2. Patients
-        const p1 = await Schemas_1.Patient.create({
+        const p1 = await repo_1.repos.patients.create({
             patientId: 'MC-2026-000245',
             fullName: 'Helen Vance',
             dob: '1998-05-14',
@@ -51,7 +58,7 @@ const seedDatabase = async () => {
             insurancePolicyNumber: 'EIC-99201-A',
             insuranceCoveragePercent: 80
         });
-        const p2 = await Schemas_1.Patient.create({
+        const p2 = await repo_1.repos.patients.create({
             patientId: 'MC-2026-000246',
             fullName: 'Marcus Brody',
             dob: '1984-11-20',
@@ -72,7 +79,7 @@ const seedDatabase = async () => {
             insurancePolicyNumber: 'MH-44019-B',
             insuranceCoveragePercent: 70
         });
-        const p3 = await Schemas_1.Patient.create({
+        const p3 = await repo_1.repos.patients.create({
             patientId: 'MC-2026-000247',
             fullName: 'Sarah Jenkins',
             dob: '1991-03-08',
@@ -93,7 +100,7 @@ const seedDatabase = async () => {
             insuranceCoveragePercent: 0
         });
         // 3. Visits & Queue
-        const v1 = await Schemas_1.Visit.create({
+        const v1 = await repo_1.repos.visits.create({
             visitId: 'VIS-2026-008912',
             patientId: p1.patientId,
             patientName: p1.fullName,
@@ -102,10 +109,10 @@ const seedDatabase = async () => {
             reasonForVisit: 'High fever, sore throat, and severe migraine for 2 days',
             queueToken: 'A-024',
             status: 'IN_CONSULTATION',
-            attendingDoctorId: users[3]._id.toString(),
+            attendingDoctorId: users[3]._id,
             attendingDoctorName: 'Dr. Samuel Miller'
         });
-        const v2 = await Schemas_1.Visit.create({
+        const v2 = await repo_1.repos.visits.create({
             visitId: 'VIS-2026-008913',
             patientId: p2.patientId,
             patientName: p2.fullName,
@@ -116,7 +123,7 @@ const seedDatabase = async () => {
             status: 'WAITING_TRIAGE',
             registrationDate: new Date(Date.now() - 30 * 60 * 1000)
         });
-        const v3 = await Schemas_1.Visit.create({
+        const v3 = await repo_1.repos.visits.create({
             visitId: 'VIS-2026-008914',
             patientId: p3.patientId,
             patientName: p3.fullName,
@@ -128,7 +135,7 @@ const seedDatabase = async () => {
             registrationDate: new Date(Date.now() - 15 * 60 * 1000)
         });
         // 4. Vital Signs for Visit 1 (Helen Vance)
-        await Schemas_1.VitalSigns.create({
+        await repo_1.repos.vitals.create({
             visitId: v1.visitId,
             patientId: p1.patientId,
             temperature: 38.7,
@@ -146,7 +153,7 @@ const seedDatabase = async () => {
             recordedBy: 'Nurse Clara Barton'
         });
         // Vitals for Visit 3 (Sarah Jenkins)
-        await Schemas_1.VitalSigns.create({
+        await repo_1.repos.vitals.create({
             visitId: v3.visitId,
             patientId: p3.patientId,
             temperature: 37.1,
@@ -164,10 +171,10 @@ const seedDatabase = async () => {
             recordedBy: 'Nurse Clara Barton'
         });
         // 5. Consultations
-        await Schemas_1.Consultation.create({
+        await repo_1.repos.consultations.create({
             visitId: v1.visitId,
             patientId: p1.patientId,
-            doctorId: users[3]._id.toString(),
+            doctorId: users[3]._id,
             doctorName: 'Dr. Samuel Miller',
             chiefComplaint: 'Fever (38.7°C) and throat discomfort for 48 hours',
             historyOfPresentIllness: 'Onset was sudden with rigors and malaise. No cough or dyspnea. Has taken OTC paracetamol with mild temporary relief.',
@@ -185,12 +192,12 @@ const seedDatabase = async () => {
             notes: 'Requested CBC and Rapid Strep Test. Prescribed non-penicillin antimicrobial regimen due to penicillin allergy.'
         });
         // 6. Laboratory Orders
-        const labOrder1 = await Schemas_1.LaboratoryOrder.create({
+        await repo_1.repos.labOrders.create({
             orderId: 'LAB-2026-00321',
             visitId: v1.visitId,
             patientId: p1.patientId,
             patientName: p1.fullName,
-            doctorId: users[3]._id.toString(),
+            doctorId: users[3]._id,
             doctorName: 'Dr. Samuel Miller',
             tests: [
                 { testName: 'Complete Blood Count (CBC)', price: 250, status: 'COMPLETED', resultValue: 'WBC: 11,200 /µL (Elevated), Hb: 13.5 g/dL, Platelets: 240,000 /µL', referenceRange: '4,000 - 10,000 /µL', unit: '/µL' },
@@ -205,12 +212,12 @@ const seedDatabase = async () => {
             comments: 'CBC shows mild leukocytosis consistent with acute infection.'
         });
         // 7. Radiology Orders
-        await Schemas_1.RadiologyOrder.create({
+        await repo_1.repos.radiologyOrders.create({
             orderId: 'RAD-2026-00109',
             visitId: v3.visitId,
             patientId: p3.patientId,
             patientName: p3.fullName,
-            doctorId: users[3]._id.toString(),
+            doctorId: users[3]._id,
             doctorName: 'Dr. Samuel Miller',
             modality: 'X-Ray',
             bodyPart: 'Chest PA View',
@@ -223,7 +230,7 @@ const seedDatabase = async () => {
             imageUrl: 'https://images.unsplash.com/photo-1516549655169-df83a0774514?auto=format&fit=crop&w=800&q=80'
         });
         // 8. Pharmacy Inventory
-        await Schemas_1.Medicine.insertMany([
+        await addAll(repo_1.repos.medicines, [
             {
                 name: 'Paracetamol 500mg',
                 category: 'Analgesics / Antipyretics',
@@ -291,12 +298,12 @@ const seedDatabase = async () => {
             }
         ]);
         // 9. Prescriptions
-        await Schemas_1.Prescription.create({
+        await repo_1.repos.prescriptions.create({
             prescriptionId: 'RX-2026-00821',
             visitId: v1.visitId,
             patientId: p1.patientId,
             patientName: p1.fullName,
-            doctorId: users[3]._id.toString(),
+            doctorId: users[3]._id,
             doctorName: 'Dr. Samuel Miller',
             items: [
                 { medicineName: 'Paracetamol 500mg', dose: '1 tablet', frequency: '3 times/day', durationDays: 5, quantity: 15, unitPrice: 20, instructions: 'Take after meals for fever' },
@@ -307,7 +314,7 @@ const seedDatabase = async () => {
             totalPrice: 1840
         });
         // 10. Invoices & Receipts
-        await Schemas_1.Invoice.create({
+        await repo_1.repos.invoices.create({
             invoiceId: 'INV-2026-00981',
             receiptId: 'REC-2026-000981',
             visitId: v1.visitId,
@@ -328,11 +335,11 @@ const seedDatabase = async () => {
             paidAt: new Date()
         });
         // 11. Appointments
-        await Schemas_1.Appointment.create({
+        await repo_1.repos.appointments.create({
             appointmentId: 'APT-2026-0044',
             patientId: p1.patientId,
             patientName: p1.fullName,
-            doctorId: users[3]._id.toString(),
+            doctorId: users[3]._id,
             doctorName: 'Dr. Samuel Miller',
             department: 'General Medicine',
             date: '2026-08-20',
@@ -341,14 +348,14 @@ const seedDatabase = async () => {
             status: 'Scheduled'
         });
         // 12. Notifications
-        await Schemas_1.Notification.insertMany([
+        await addAll(repo_1.repos.notifications, [
             { title: 'New Lab Results Available', message: 'Laboratory results for Helen Vance (MC-2026-000245) have been submitted.', type: 'info' },
             { title: 'Low Stock Alert', message: 'Salbutamol Inhaler (8 units) and Amoxicillin 500mg (14 units) are below minimum threshold.', type: 'warning' },
             { title: 'Emergency Triage Request', message: 'Emergency patient Sarah Jenkins (E-001) checked in with acute shortness of breath.', type: 'danger' }
         ]);
         // 13. Audit Log
-        await Schemas_1.AuditLog.create({
-            userId: users[3]._id.toString(),
+        await repo_1.repos.auditLogs.create({
+            userId: users[3]._id,
             userName: 'Dr. Samuel Miller',
             userRole: 'doctor',
             action: 'CONSULTATION_CREATED',

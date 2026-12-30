@@ -1,13 +1,16 @@
 import bcrypt from 'bcryptjs';
-import { 
-  User, Patient, Visit, VitalSigns, Consultation, 
-  LaboratoryOrder, RadiologyOrder, Prescription, Medicine, 
-  Invoice, Appointment, Notification, AuditLog 
-} from '../models/Schemas';
+import { repos } from '../config/repo';
 
+const addAll = async (repo: { create: (data: any) => Promise<any> }, rows: any[]) => {
+  const added: any[] = [];
+  for (const row of rows) added.push(await repo.create(row));
+  return added;
+};
+
+/** Demo staff all use the same known password, so this must never run on a live database. */
 export const seedDatabase = async () => {
   try {
-    const existingUsers = await User.countDocuments();
+    const existingUsers = await repos.users.count();
     if (existingUsers > 0) {
       console.log('[Seeder] Database already contains data. Skipping seeding.');
       return;
@@ -19,7 +22,7 @@ export const seedDatabase = async () => {
     const passwordHash = await bcrypt.hash('password123', salt);
 
     // 1. Users
-    const users = await User.insertMany([
+    const users = await addAll(repos.users, [
       { name: 'Dr. Samuel Vance (Admin)', email: 'admin@medcare.com', passwordHash, role: 'super_admin', department: 'Administration' },
       { name: 'Card Room Receptionist', email: 'receptionist@medcare.com', passwordHash, role: 'receptionist', department: 'Reception' },
       { name: 'Nurse Clara Barton', email: 'nurse@medcare.com', passwordHash, role: 'nurse', department: 'Triage / Outpatient' },
@@ -33,7 +36,7 @@ export const seedDatabase = async () => {
     ]);
 
     // 2. Patients
-    const p1 = await Patient.create({
+    const p1 = await repos.patients.create({
       patientId: 'MC-2026-000245',
       fullName: 'Helen Vance',
       dob: '1998-05-14',
@@ -55,7 +58,7 @@ export const seedDatabase = async () => {
       insuranceCoveragePercent: 80
     });
 
-    const p2 = await Patient.create({
+    const p2 = await repos.patients.create({
       patientId: 'MC-2026-000246',
       fullName: 'Marcus Brody',
       dob: '1984-11-20',
@@ -77,7 +80,7 @@ export const seedDatabase = async () => {
       insuranceCoveragePercent: 70
     });
 
-    const p3 = await Patient.create({
+    const p3 = await repos.patients.create({
       patientId: 'MC-2026-000247',
       fullName: 'Sarah Jenkins',
       dob: '1991-03-08',
@@ -99,7 +102,7 @@ export const seedDatabase = async () => {
     });
 
     // 3. Visits & Queue
-    const v1 = await Visit.create({
+    const v1 = await repos.visits.create({
       visitId: 'VIS-2026-008912',
       patientId: p1.patientId,
       patientName: p1.fullName,
@@ -108,11 +111,11 @@ export const seedDatabase = async () => {
       reasonForVisit: 'High fever, sore throat, and severe migraine for 2 days',
       queueToken: 'A-024',
       status: 'IN_CONSULTATION',
-      attendingDoctorId: users[3]._id.toString(),
+      attendingDoctorId: users[3]._id,
       attendingDoctorName: 'Dr. Samuel Miller'
     });
 
-    const v2 = await Visit.create({
+    const v2 = await repos.visits.create({
       visitId: 'VIS-2026-008913',
       patientId: p2.patientId,
       patientName: p2.fullName,
@@ -124,7 +127,7 @@ export const seedDatabase = async () => {
       registrationDate: new Date(Date.now() - 30 * 60 * 1000)
     });
 
-    const v3 = await Visit.create({
+    const v3 = await repos.visits.create({
       visitId: 'VIS-2026-008914',
       patientId: p3.patientId,
       patientName: p3.fullName,
@@ -137,7 +140,7 @@ export const seedDatabase = async () => {
     });
 
     // 4. Vital Signs for Visit 1 (Helen Vance)
-    await VitalSigns.create({
+    await repos.vitals.create({
       visitId: v1.visitId,
       patientId: p1.patientId,
       temperature: 38.7,
@@ -156,7 +159,7 @@ export const seedDatabase = async () => {
     });
 
     // Vitals for Visit 3 (Sarah Jenkins)
-    await VitalSigns.create({
+    await repos.vitals.create({
       visitId: v3.visitId,
       patientId: p3.patientId,
       temperature: 37.1,
@@ -175,10 +178,10 @@ export const seedDatabase = async () => {
     });
 
     // 5. Consultations
-    await Consultation.create({
+    await repos.consultations.create({
       visitId: v1.visitId,
       patientId: p1.patientId,
-      doctorId: users[3]._id.toString(),
+      doctorId: users[3]._id,
       doctorName: 'Dr. Samuel Miller',
       chiefComplaint: 'Fever (38.7°C) and throat discomfort for 48 hours',
       historyOfPresentIllness: 'Onset was sudden with rigors and malaise. No cough or dyspnea. Has taken OTC paracetamol with mild temporary relief.',
@@ -197,12 +200,12 @@ export const seedDatabase = async () => {
     });
 
     // 6. Laboratory Orders
-    const labOrder1 = await LaboratoryOrder.create({
+    await repos.labOrders.create({
       orderId: 'LAB-2026-00321',
       visitId: v1.visitId,
       patientId: p1.patientId,
       patientName: p1.fullName,
-      doctorId: users[3]._id.toString(),
+      doctorId: users[3]._id,
       doctorName: 'Dr. Samuel Miller',
       tests: [
         { testName: 'Complete Blood Count (CBC)', price: 250, status: 'COMPLETED', resultValue: 'WBC: 11,200 /µL (Elevated), Hb: 13.5 g/dL, Platelets: 240,000 /µL', referenceRange: '4,000 - 10,000 /µL', unit: '/µL' },
@@ -218,12 +221,12 @@ export const seedDatabase = async () => {
     });
 
     // 7. Radiology Orders
-    await RadiologyOrder.create({
+    await repos.radiologyOrders.create({
       orderId: 'RAD-2026-00109',
       visitId: v3.visitId,
       patientId: p3.patientId,
       patientName: p3.fullName,
-      doctorId: users[3]._id.toString(),
+      doctorId: users[3]._id,
       doctorName: 'Dr. Samuel Miller',
       modality: 'X-Ray',
       bodyPart: 'Chest PA View',
@@ -237,7 +240,7 @@ export const seedDatabase = async () => {
     });
 
     // 8. Pharmacy Inventory
-    await Medicine.insertMany([
+    await addAll(repos.medicines, [
       {
         name: 'Paracetamol 500mg',
         category: 'Analgesics / Antipyretics',
@@ -306,12 +309,12 @@ export const seedDatabase = async () => {
     ]);
 
     // 9. Prescriptions
-    await Prescription.create({
+    await repos.prescriptions.create({
       prescriptionId: 'RX-2026-00821',
       visitId: v1.visitId,
       patientId: p1.patientId,
       patientName: p1.fullName,
-      doctorId: users[3]._id.toString(),
+      doctorId: users[3]._id,
       doctorName: 'Dr. Samuel Miller',
       items: [
         { medicineName: 'Paracetamol 500mg', dose: '1 tablet', frequency: '3 times/day', durationDays: 5, quantity: 15, unitPrice: 20, instructions: 'Take after meals for fever' },
@@ -323,7 +326,7 @@ export const seedDatabase = async () => {
     });
 
     // 10. Invoices & Receipts
-    await Invoice.create({
+    await repos.invoices.create({
       invoiceId: 'INV-2026-00981',
       receiptId: 'REC-2026-000981',
       visitId: v1.visitId,
@@ -345,11 +348,11 @@ export const seedDatabase = async () => {
     });
 
     // 11. Appointments
-    await Appointment.create({
+    await repos.appointments.create({
       appointmentId: 'APT-2026-0044',
       patientId: p1.patientId,
       patientName: p1.fullName,
-      doctorId: users[3]._id.toString(),
+      doctorId: users[3]._id,
       doctorName: 'Dr. Samuel Miller',
       department: 'General Medicine',
       date: '2026-08-20',
@@ -359,15 +362,15 @@ export const seedDatabase = async () => {
     });
 
     // 12. Notifications
-    await Notification.insertMany([
+    await addAll(repos.notifications, [
       { title: 'New Lab Results Available', message: 'Laboratory results for Helen Vance (MC-2026-000245) have been submitted.', type: 'info' },
       { title: 'Low Stock Alert', message: 'Salbutamol Inhaler (8 units) and Amoxicillin 500mg (14 units) are below minimum threshold.', type: 'warning' },
       { title: 'Emergency Triage Request', message: 'Emergency patient Sarah Jenkins (E-001) checked in with acute shortness of breath.', type: 'danger' }
     ]);
 
     // 13. Audit Log
-    await AuditLog.create({
-      userId: users[3]._id.toString(),
+    await repos.auditLogs.create({
+      userId: users[3]._id,
       userName: 'Dr. Samuel Miller',
       userRole: 'doctor',
       action: 'CONSULTATION_CREATED',

@@ -1,50 +1,50 @@
 import React from 'react';
 
-interface StatusBadgeProps {
-  status: string;
-}
-
-export const StatusBadge: React.FC<StatusBadgeProps> = ({ status }) => {
-  let badgeStyle = 'bg-gray-100 text-gray-700 border-gray-300';
-  let formatted = status?.replace(/_/g, ' ') || 'UNKNOWN';
-
-  switch (status) {
-    case 'REGISTERED':
-    case 'WAITING_TRIAGE':
-      badgeStyle = 'bg-amber-50 text-amber-700 border-amber-200';
-      break;
-    case 'TRIAGE_COMPLETED':
-    case 'WAITING_DOCTOR':
-      badgeStyle = 'bg-blue-50 text-blue-700 border-blue-200';
-      break;
-    case 'IN_CONSULTATION':
-    case 'DOCTOR_REVIEW':
-      badgeStyle = 'bg-teal-50 text-teal-700 border-teal-200 font-bold';
-      break;
-    case 'LAB_REQUESTED':
-    case 'RADIOLOGY_REQUESTED':
-    case 'LAB_IN_PROGRESS':
-      badgeStyle = 'bg-purple-50 text-purple-700 border-purple-200';
-      break;
-    case 'PHARMACY':
-      badgeStyle = 'bg-indigo-50 text-indigo-700 border-indigo-200';
-      break;
-    case 'DISCHARGED':
-    case 'COMPLETED':
-    case 'PAID':
-      badgeStyle = 'bg-emerald-50 text-emerald-700 border-emerald-200';
-      break;
-    case 'UNPAID':
-    case 'WAITING_PAYMENT':
-      badgeStyle = 'bg-rose-50 text-rose-700 border-rose-200 font-bold';
-      break;
-    default:
-      badgeStyle = 'bg-gray-50 text-gray-700 border-gray-200';
-  }
-
-  return (
-    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${badgeStyle}`}>
-      {formatted}
-    </span>
-  );
+const TONES = {
+  waiting: 'bg-amber-50 text-amber-900 border-amber-200',
+  active: 'bg-brand-50 text-brand-800 border-brand-200',
+  attention: 'bg-sky-50 text-sky-900 border-sky-200',
+  done: 'bg-green-50 text-green-800 border-green-200',
+  stop: 'bg-rose-50 text-rose-800 border-rose-200',
+  neutral: 'bg-slate-50 text-slate-700 border-slate-200'
 };
+
+const STATUS: Record<string, [string, keyof typeof TONES]> = {
+  WAITING_REGISTRATION_PAYMENT: ['Registration unpaid', 'stop'],
+  REGISTERED: ['Registered', 'waiting'],
+  WAITING_TRIAGE: ['Waiting for triage', 'waiting'],
+  TRIAGE_COMPLETED: ['Waiting for doctor', 'waiting'],
+  WAITING_DOCTOR: ['Waiting for doctor', 'waiting'],
+  IN_CONSULTATION: ['With doctor', 'active'],
+  LAB_REQUESTED: ['At the lab', 'active'],
+  RADIOLOGY_REQUESTED: ['At radiology', 'active'],
+  LAB_COMPLETED: ['Results ready', 'attention'],
+  RADIOLOGY_COMPLETED: ['Results ready', 'attention'],
+  DOCTOR_REVIEW: ['Results ready', 'attention'],
+  PHARMACY: ['At the pharmacy', 'active'],
+  ADMITTED: ['In a ward', 'active'],
+  DISCHARGED: ['Finished', 'done'],
+  ORDERED: ['Ordered', 'waiting'],
+  IN_PROGRESS: ['In progress', 'active'],
+  COMPLETED: ['Completed', 'done'],
+  PENDING: ['Pending', 'waiting'],
+  DISPENSED: ['Dispensed', 'done'],
+  CANCELLED: ['Cancelled', 'neutral'],
+  UNPAID: ['Unpaid', 'stop'],
+  PARTIAL: ['Part paid', 'waiting'],
+  PAID: ['Paid', 'done'],
+  EXEMPT: ['No charge', 'neutral'],
+  READY: ['Ready', 'active']
+};
+
+export const statusLabel = (status: string): string => {
+  if (STATUS[status]) return STATUS[status][0];
+  const words = (status || 'Unknown').replace(/_/g, ' ').toLowerCase();
+  return words.charAt(0).toUpperCase() + words.slice(1);
+};
+
+export const StatusBadge: React.FC<{ status: string }> = ({ status }) => (
+  <span className={`inline-flex self-center shrink-0 items-center whitespace-nowrap px-2 py-0.5 rounded-md text-2xs font-semibold border ${TONES[STATUS[status]?.[1] || 'neutral']}`}>
+    {statusLabel(status)}
+  </span>
+);

@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { verifyToken, requireRole } from '../middleware/auth';
+import { verifyToken, requireRole, staffOnly } from '../middleware/auth';
 import {
   login,
   getCurrentUser,
@@ -11,29 +11,17 @@ import {
   updateVisitStatus,
   recordVitals,
   getVitalsByVisit,
-  createConsultation,
   getConsultationByVisit,
-  createLabOrder,
   getLabOrders,
-  payLabOrder,
-  submitLabResults,
-  createRadiologyOrder,
   getRadiologyOrders,
-  payRadiologyOrder,
-  submitRadiologyReport,
-  createPrescription,
   getPrescriptions,
-  dispensePrescription,
   getMedicines,
   createMedicine,
   restockMedicine,
   getAdmissions,
-  createAdmission,
   addNursingNote,
-  dischargeAdmission,
   createInvoice,
   getInvoices,
-  processPayment,
   getAppointments,
   createAppointment,
   createPublicAppointment,
@@ -46,69 +34,129 @@ import {
   updatePayrollStatus,
   getPayrollSummary
 } from '../controllers/apiControllers';
+import {
+  saveVisitNote,
+  completeVisit,
+  getPendingTreatments,
+  completeTreatment,
+  getPatientChart,
+  getMyChart,
+  createLabOrder,
+  payLabOrder,
+  submitLabResults,
+  getLabReference,
+  getCriticalResults,
+  acknowledgeCritical,
+  createRadiologyOrder,
+  payRadiologyOrder,
+  submitRadiologyReport,
+  previewPrescription,
+  createPrescription,
+  cancelPrescription,
+  dispensePrescription,
+  processPayment
+} from '../controllers/clinicalControllers';
+import {
+  createAdmission, dischargeAdmission, getDueDoses, getWardMedicines, orderWardMedicine, previewWardMedicine, recordDose, stopWardMedicine
+} from '../controllers/wardControllers';
+import { callPatient, getDisplay } from '../controllers/displayControllers';
+import { getReminders, runReminders } from '../controllers/reminderControllers';
+import { getMinistryReport } from '../controllers/ministryReportController';
 
 const router = Router();
+const doctors = requireRole(['doctor']);
+const cashDesk = requireRole(['receptionist', 'cashier', 'accountant']);
 
 // Auth
 router.post('/auth/login', login);
 router.get('/auth/me', verifyToken, getCurrentUser);
 
 // Patient & Reception
-router.get('/patients', verifyToken, searchPatients);
-router.get('/patients/search', verifyToken, searchPatients);
-router.get('/patients/:id', verifyToken, getPatientById);
+router.get('/patients', verifyToken, staffOnly, searchPatients);
+router.get('/patients/search', verifyToken, staffOnly, searchPatients);
+router.get('/patients/:id', verifyToken, staffOnly, getPatientById);
 router.post('/patients', verifyToken, requireRole(['super_admin', 'admin', 'receptionist']), createPatient);
 
 // Visit Queue
 router.post('/visits', verifyToken, requireRole(['super_admin', 'admin', 'receptionist']), createVisit);
-router.get('/visits/queue', verifyToken, getQueue);
-router.patch('/visits/:id/status', verifyToken, updateVisitStatus);
+router.get('/visits/queue', verifyToken, staffOnly, getQueue);
+router.patch('/visits/:id/status', verifyToken, staffOnly, updateVisitStatus);
 
 // Triage / Vitals
 router.post('/vitals', verifyToken, requireRole(['super_admin', 'admin', 'nurse', 'doctor']), recordVitals);
-router.get('/vitals/visit/:visitId', verifyToken, getVitalsByVisit);
+router.get('/vitals/visit/:visitId', verifyToken, staffOnly, getVitalsByVisit);
 
 // Consultation
-router.post('/consultations', verifyToken, requireRole(['super_admin', 'admin', 'doctor']), createConsultation);
-router.get('/consultations/visit/:visitId', verifyToken, getConsultationByVisit);
+router.put('/consultations/visit/:visitId', verifyToken, doctors, saveVisitNote);
+router.post('/consultations/visit/:visitId/complete', verifyToken, doctors, completeVisit);
+router.get('/treatments/pending', verifyToken, requireRole(['nurse', 'doctor']), getPendingTreatments);
+router.patch('/treatments/:visitId/:treatmentId/done', verifyToken, requireRole(['nurse', 'doctor']), completeTreatment);
+router.get('/consultations/visit/:visitId', verifyToken, staffOnly, getConsultationByVisit);
+
+// Patient chart: staff see any chart, a patient account sees only its own
+router.get('/patients/:id/chart', verifyToken, requireRole(['doctor', 'nurse']), getPatientChart);
+router.get('/portal/me', verifyToken, getMyChart);
 
 // Laboratory
 router.post('/laboratory/orders', verifyToken, requireRole(['super_admin', 'admin', 'doctor']), createLabOrder);
-router.get('/laboratory/orders', verifyToken, getLabOrders);
-router.patch('/laboratory/orders/:id/pay', verifyToken, payLabOrder);
+router.get('/laboratory/orders', verifyToken, staffOnly, getLabOrders);
+router.patch('/laboratory/orders/:id/pay', verifyToken, cashDesk, payLabOrder);
 router.put('/laboratory/orders/:id/results', verifyToken, requireRole(['super_admin', 'admin', 'lab_tech']), submitLabResults);
+
+router.get('/laboratory/reference', verifyToken, staffOnly, getLabReference);
+router.get('/laboratory/critical', verifyToken, doctors, getCriticalResults);
+router.post('/laboratory/orders/:id/acknowledge', verifyToken, doctors, acknowledgeCritical);
 
 // Radiology
 router.post('/radiology/orders', verifyToken, requireRole(['super_admin', 'admin', 'doctor']), createRadiologyOrder);
-router.get('/radiology/orders', verifyToken, getRadiologyOrders);
-router.patch('/radiology/orders/:id/pay', verifyToken, payRadiologyOrder);
+router.get('/radiology/orders', verifyToken, staffOnly, getRadiologyOrders);
+router.patch('/radiology/orders/:id/pay', verifyToken, cashDesk, payRadiologyOrder);
 router.put('/radiology/orders/:id/report', verifyToken, requireRole(['super_admin', 'admin', 'radiologist']), submitRadiologyReport);
 
 // Pharmacy & Inventory
 router.post('/pharmacy/prescriptions', verifyToken, requireRole(['super_admin', 'admin', 'doctor']), createPrescription);
-router.get('/pharmacy/prescriptions', verifyToken, getPrescriptions);
+router.post('/pharmacy/prescriptions/preview', verifyToken, doctors, previewPrescription);
+router.patch('/pharmacy/prescriptions/:id/cancel', verifyToken, doctors, cancelPrescription);
+router.get('/pharmacy/prescriptions', verifyToken, staffOnly, getPrescriptions);
 router.patch('/pharmacy/prescriptions/:id/dispense', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), dispensePrescription);
-router.get('/pharmacy/medicines', verifyToken, getMedicines);
+router.get('/pharmacy/medicines', verifyToken, staffOnly, getMedicines);
 router.post('/pharmacy/medicines', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), createMedicine);
 router.patch('/pharmacy/medicines/:id/restock', verifyToken, requireRole(['super_admin', 'admin', 'pharmacist']), restockMedicine);
 
 // Inpatient Wards
-router.get('/admissions', verifyToken, getAdmissions);
+router.get('/admissions', verifyToken, staffOnly, getAdmissions);
 router.post('/admissions', verifyToken, requireRole(['super_admin', 'admin', 'doctor', 'nurse']), createAdmission);
 router.post('/admissions/:id/nursing-note', verifyToken, requireRole(['super_admin', 'admin', 'nurse', 'doctor']), addNursingNote);
 router.patch('/admissions/:id/discharge', verifyToken, requireRole(['super_admin', 'admin', 'doctor']), dischargeAdmission);
 
+// Ward medicines: doctors order and stop, nurses record each dose
+router.get('/ward/doses/due', verifyToken, requireRole(['nurse', 'doctor']), getDueDoses);
+router.get('/admissions/:id/medicines', verifyToken, requireRole(['nurse', 'doctor']), getWardMedicines);
+router.post('/admissions/:id/medicines/preview', verifyToken, doctors, previewWardMedicine);
+router.post('/admissions/:id/medicines', verifyToken, doctors, orderWardMedicine);
+router.patch('/ward/medicines/:orderNo/stop', verifyToken, doctors, stopWardMedicine);
+router.post('/ward/medicines/:orderNo/doses', verifyToken, requireRole(['nurse']), recordDose);
+
+// Waiting-room screen
+router.post('/visits/:id/call', verifyToken, staffOnly, callPatient);
+router.get('/public/display', getDisplay);
+
 // Billing & Finance
 router.post('/billing/invoices', verifyToken, requireRole(['super_admin', 'admin', 'receptionist', 'doctor', 'cashier', 'accountant']), createInvoice);
-router.get('/billing/invoices', verifyToken, getInvoices);
+router.get('/billing/invoices', verifyToken, staffOnly, getInvoices);
 router.post('/billing/invoices/:id/pay', verifyToken, requireRole(['super_admin', 'admin', 'receptionist', 'cashier', 'accountant']), processPayment);
 
 // Appointments
-router.get('/appointments', verifyToken, getAppointments);
-router.post('/appointments', verifyToken, createAppointment);
+router.get('/appointments', verifyToken, staffOnly, getAppointments);
+router.post('/appointments', verifyToken, staffOnly, createAppointment);
 router.post('/public/appointments', createPublicAppointment);
 
+// Appointment reminders by SMS
+router.get('/reminders', verifyToken, requireRole(['receptionist']), getReminders);
+router.post('/reminders/run', verifyToken, requireRole(['receptionist']), runReminders);
+
 // Admin & Reports
+router.get('/reports/ministry', verifyToken, requireRole([]), getMinistryReport);
 router.get('/admin/stats', verifyToken, requireRole(['super_admin', 'admin', 'accountant']), getAdminStats);
 router.get('/admin/audit-logs', verifyToken, requireRole(['super_admin', 'admin']), getAuditLogs);
 router.get('/admin/users', verifyToken, requireRole(['super_admin', 'admin']), getUsers);

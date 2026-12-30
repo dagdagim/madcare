@@ -41,13 +41,16 @@ export interface IVisit {
   visitId: string;
   patientId: string;
   patientName: string;
-  visitType: 'Outpatient' | 'Emergency' | 'Inpatient';
+  visitType: 'Outpatient' | 'Emergency' | 'Inpatient' | 'Appointment' | 'Referral';
   department: string;
   reasonForVisit: string;
   queueToken: string;
   status: string;
   attendingDoctorId?: string;
   attendingDoctorName?: string;
+  triageLevel?: string;
+  calledTo?: string;
+  calledAt?: string;
   registrationDate: string;
   dischargeDate?: string;
 }
@@ -58,8 +61,8 @@ export interface IVitalSigns {
   visitId: string;
   patientId: string;
   temperature: number;
-  weight: number;
-  height: number;
+  weight?: number;
+  height?: number;
   bpSystolic: number;
   bpDiastolic: number;
   pulse: number;
@@ -68,12 +71,29 @@ export interface IVitalSigns {
   painScore: number;
   glucose?: number;
   bloodGroup?: string;
-  bmi: number;
+  bmi?: number;
+  triageLevel?: string;
   notes?: string;
   recordedBy: string;
   createdAt: string;
 }
 export type VitalSigns = IVitalSigns;
+
+export interface IDiagnosis {
+  code?: string;
+  name: string;
+  type: 'primary' | 'secondary';
+  certainty: 'confirmed' | 'suspected';
+}
+
+export interface ITreatment {
+  treatmentId?: string;
+  name: string;
+  details?: string;
+  status?: 'PENDING' | 'DONE';
+  doneBy?: string;
+  doneAt?: string;
+}
 
 export interface IConsultation {
   _id: string;
@@ -93,11 +113,22 @@ export interface IConsultation {
     scheduleFollowUp: boolean;
     discharge: boolean;
   };
+  diagnoses?: IDiagnosis[];
+  assessment?: string;
+  treatments?: ITreatment[];
+  advice?: string;
+  returnPrecautions?: string;
+  referral?: string;
+  status?: 'DRAFT' | 'SIGNED';
+  signedAt?: string;
   followUpDate?: string;
   notes?: string;
   createdAt: string;
 }
 export type Consultation = IConsultation;
+
+export interface IAnalyte { name: string; value: string; unit: string; range: string; flag: string }
+export interface IAnalyteReference { name: string; unit: string; range: string; rangeMale?: string; criticalBelow?: number; criticalAbove?: number }
 
 export interface ILabTestItem {
   testName: string;
@@ -106,6 +137,8 @@ export interface ILabTestItem {
   resultValue?: string;
   referenceRange?: string;
   unit?: string;
+  flag?: string;
+  analytes?: IAnalyte[];
 }
 export type LabTestItem = ILabTestItem;
 
@@ -125,6 +158,9 @@ export interface ILaboratoryOrder {
   totalPrice: number;
   orderStatus: 'ORDERED' | 'IN_PROGRESS' | 'COMPLETED';
   labTechnicianName?: string;
+  critical?: string[];
+  acknowledgedBy?: string;
+  acknowledgedAt?: string;
   comments?: string;
   createdAt: string;
   completedAt?: string;
@@ -141,6 +177,7 @@ export interface IRadiologyOrder {
   doctorName: string;
   modality: 'X-Ray' | 'Ultrasound' | 'CT Scan' | 'MRI' | 'ECG';
   bodyPart: string;
+  indication?: string;
   price: number;
   paymentStatus: 'UNPAID' | 'PAID' | 'EXEMPT';
   orderStatus: 'ORDERED' | 'IN_PROGRESS' | 'COMPLETED';
@@ -162,8 +199,23 @@ export interface IPrescriptionItem {
   unitPrice: number;
   instructions: string;
   dispensed?: boolean;
+  form?: string;
+  route?: string;
+  doseAmount?: number;
+  doseUnit?: string;
+  frequencyCode?: string;
+  prn?: boolean;
+  fulfilment?: 'HOSPITAL' | 'EXTERNAL';
+  inStock?: number;
 }
 export type PrescriptionItem = IPrescriptionItem;
+
+export interface ISafetyAlert {
+  severity: 'high' | 'caution';
+  type: string;
+  medicines: string[];
+  message: string;
+}
 
 export interface IPrescription {
   _id: string;
@@ -174,8 +226,13 @@ export interface IPrescription {
   doctorId: string;
   doctorName: string;
   items: IPrescriptionItem[];
-  status: 'PENDING' | 'DISPENSED';
-  paymentStatus: 'UNPAID' | 'PAID';
+  status: 'PENDING' | 'DISPENSED' | 'CANCELLED';
+  paymentStatus: 'UNPAID' | 'PAID' | 'EXEMPT';
+  diagnosis?: string;
+  notesToPharmacist?: string;
+  safetyAlerts?: ISafetyAlert[];
+  overrideReason?: string;
+  cancelReason?: string;
   totalPrice: number;
   pharmacistName?: string;
   createdAt: string;
@@ -218,6 +275,7 @@ export interface IInvoice {
   invoiceId: string;
   receiptId?: string;
   visitId?: string;
+  orderId?: string;
   patientId: string;
   patientName: string;
   items: IInvoiceItem[];
@@ -226,7 +284,7 @@ export interface IInvoice {
   insuranceAmount: number;
   patientAmount: number;
   paidAmount: number;
-  paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID';
+  paymentStatus: 'UNPAID' | 'PARTIAL' | 'PAID' | 'CANCELLED';
   paymentMethod?: string;
   cashierName?: string;
   createdAt: string;
@@ -265,6 +323,8 @@ export interface IAdmission {
   nursingNotes?: string[];
   admissionDate: string;
   dischargeDate?: string;
+  outcome?: Outcome;
+  dischargeDiagnosis?: string;
 }
 export type Admission = IAdmission;
 
@@ -301,6 +361,7 @@ export interface IAdminStats {
   lowStockMedicinesCount: number;
   visitTrends: Array<{ day: string; visits: number }>;
   departmentDistribution: Array<{ name: string; value: number }>;
+  databaseConnected?: boolean;
 }
 export type AdminStats = IAdminStats;
 
@@ -338,3 +399,70 @@ export interface IPayrollSummary {
 }
 export type PayrollSummary = IPayrollSummary;
 
+
+export interface IPatientChart {
+  patient: IPatient;
+  visits: IVisit[];
+  vitals: IVitalSigns[];
+  notes: IConsultation[];
+  labOrders: ILaboratoryOrder[];
+  radiologyOrders: IRadiologyOrder[];
+  prescriptions: IPrescription[];
+  appointments: IAppointment[];
+}
+export type PatientChart = IPatientChart;
+
+export interface IPendingTreatment {
+  visitId: string;
+  patientId: string;
+  patientName?: string;
+  queueToken?: string;
+  doctorName: string;
+  diagnosis: string;
+  allergies: string[];
+  treatments: ITreatment[];
+}
+export type PendingTreatment = IPendingTreatment;
+export type SafetyAlert = ISafetyAlert;
+
+export type Outcome = 'IMPROVED' | 'REFERRED' | 'DIED' | 'ABSCONDED' | 'LAMA';
+export type DoseStatus = 'GIVEN' | 'MISSED' | 'REFUSED';
+
+export interface IDoseRecord {
+  status: DoseStatus;
+  reason?: string;
+  recordedBy: string;
+  recordedAt: string;
+  corrections?: Array<{ status: DoseStatus; reason?: string; recordedBy: string; recordedAt: string; correctedBy: string; correctedAt: string }>;
+}
+export interface IDose { orderNo: string; scheduledFor: string; state: DoseStatus | 'DUE' | 'LATE' | 'UPCOMING'; record?: IDoseRecord }
+export interface IDueDose extends IDose {
+  admissionId: string; patientName: string; wardName: string; roomNo: string; bedNo: string; medicineName: string; dose: string; route: string; instructions?: string; allergies: string[];
+}
+export interface IWardMedicineDraft {
+  medicineName: string; dose: string; doseAmount: number; doseUnit: string; route: string; frequency: string; frequencyCode: string; prn: boolean;
+  instructions: string; durationDays: number; times?: string[]; overrideReason?: string;
+}
+export interface IWardMedicine extends IWardMedicineDraft {
+  orderNo: string; admissionId: string; times: string[]; startAt: string; endAt?: string; status: 'ACTIVE' | 'STOPPED'; orderedBy: string;
+  stoppedAt?: string; stoppedBy?: string; stopReason?: string; safetyAlerts?: ISafetyAlert[]; doses: IDose[]; lastGivenAt?: string;
+}
+export interface IRoomCall { token: string; room: string; calledAt: string }
+export interface IDisplay { calls: IRoomCall[]; waiting: { triage: number; doctor: number; pharmacy: number } }
+export interface IReminders {
+  provider: string; known: boolean; missing: string[]; ready: boolean; date: string; sendsFrom: number; sendsUntil: number; example: string;
+  appointments: Array<{ appointmentId: string; patientName: string; timeSlot: string; phone: string; phoneOk: boolean; status: string | null; error?: string }>;
+}
+export type Cells = Record<string, number>;
+export interface IDiagnosisCount { code: string; name: string; cells: Cells; suspected: number; total: number }
+export interface IMinistryReport {
+  from: string; to: string; days: number; ageGroups: string[]; generatedAt: string; complete: boolean;
+  visits: { new: Cells; repeat: Cells; total: number; emergency: number; unsigned: number };
+  outpatientDiagnoses: IDiagnosisCount[]; inpatientDiagnoses: IDiagnosisCount[]; causesOfDeath: IDiagnosisCount[];
+  inpatients: {
+    admitted: number; admittedCells: Cells; discharged: number; outcomes: Cells; deaths: number; deathCells: Cells; stillIn: number;
+    beds: number; bedDays: number; averageStay: number | null; occupancy: number | null; turnover: number;
+  };
+  laboratory: Array<{ name: string; done: number; abnormal: number }>;
+  imaging: Array<{ name: string; done: number }>;
+}

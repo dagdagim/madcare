@@ -2,89 +2,287 @@
 @tailwind components;
 @tailwind utilities;
 
+@media (prefers-reduced-motion: no-preference) {
+  html:has(.site) { scroll-behavior: smooth; }
+}
+
 @layer base {
   body {
     @apply bg-aqua-mist text-deep-navy font-sans antialiased min-h-screen;
   }
+  :focus-visible {
+    outline: 2px solid #11706c;
+    outline-offset: 2px;
+  }
+  input,
+  select,
+  textarea {
+    @apply text-deep-navy;
+  }
+  input::placeholder,
+  textarea::placeholder {
+    color: #6b7f8a;
+  }
+  button:disabled {
+    cursor: not-allowed;
+  }
+  td,
+  .tabular {
+    font-variant-numeric: tabular-nums;
+  }
 }
 
-/* Custom scrollbars for clean clinical feel */
-::-webkit-scrollbar {
-  width: 6px;
-  height: 6px;
+@layer components {
+  .card {
+    @apply bg-white border border-border-gray rounded-2xl;
+  }
+  .btn {
+    @apply inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-sm font-semibold min-h-[40px];
+    transition: background-color 150ms, border-color 150ms, transform 90ms;
+  }
+  .btn:not(:disabled):active {
+    transform: scale(0.97);
+  }
+  button[aria-current]:active {
+    @apply bg-brand-100;
+  }
+  .btn-primary {
+    @apply bg-brand-600 text-white hover:bg-brand-700 disabled:bg-slate-300 disabled:text-slate-600;
+  }
+  .btn-quiet {
+    @apply bg-white border border-border-gray text-deep-navy hover:bg-soft-gray disabled:text-slate-400;
+  }
+  .btn-danger {
+    @apply bg-white border border-rose-300 text-rose-800 hover:bg-rose-50;
+  }
+  .btn-sm {
+    @apply px-3 py-1.5 text-xs min-h-[34px];
+  }
+  .label {
+    @apply block text-xs font-semibold text-deep-navy mb-1;
+  }
+  .field {
+    @apply w-full rounded-xl border border-border-gray bg-white px-3 py-2 text-sm;
+  }
+  .field:focus {
+    outline: 2px solid #11706c;
+    outline-offset: -1px;
+  }
+  
+  @media (max-width: 639px) {
+    .btn { min-height: 44px; }
+    .btn-sm { min-height: 40px; }
+    .field { @apply text-base; min-height: 44px; }
+    .stack-table, .stack-table tbody { display: block; }
+    .stack-table thead { @apply sr-only; }
+    .stack-table tr { display: block; @apply px-4 py-3; }
+    .stack-table td { @apply flex justify-between gap-4 p-0 py-1 text-right; white-space: normal; }
+    .stack-table td:first-child { @apply block text-left; }
+    .stack-table td:not(:first-child)::before { content: attr(data-label); @apply text-muted-navy text-left font-normal shrink-0; }
+  }
+  .hint {
+    @apply text-xs text-muted-navy;
+  }
+  /* The paper queue ticket: two half-circles are cut from the sides. */
+  .ticket {
+    @apply relative inline-flex items-center px-3 py-0.5 text-xs font-bold tabular-nums whitespace-nowrap bg-brand-100 text-brand-900 rounded-md;
+    -webkit-mask: radial-gradient(circle 4px at left center, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 4px at right center, transparent 98%, #000) right / 51% 100% no-repeat;
+    mask: radial-gradient(circle 4px at left center, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 4px at right center, transparent 98%, #000) right / 51% 100% no-repeat;
+  }
+
+  .big-notch { -webkit-mask: radial-gradient(circle 10px at left center, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 10px at right center, transparent 98%, #000) right / 51% 100% no-repeat; mask: radial-gradient(circle 10px at left center, transparent 98%, #000) left / 51% 100% no-repeat, radial-gradient(circle 10px at right center, transparent 98%, #000) right / 51% 100% no-repeat; }
+
+  /* Public site */
+  .site-h2 { @apply text-3xl sm:text-[2.6rem] sm:leading-[1.1] font-bold tracking-tight; text-wrap: balance; }
+  .visit-model canvas { width: 100%; height: 100%; display: block; touch-action: pan-y; cursor: grab; }
+  .visit-model canvas:active { cursor: grabbing; }
+
+  /* Waiting-room TV: sizes follow the screen, so it reads from across the room. */
+  .tv-s { font-size: clamp(16px, 1.45vw, 40px); line-height: 1.4; }
+  .tv-m { font-size: clamp(20px, 2.1vw, 60px); line-height: 1.3; }
+  .tv-l { font-size: clamp(26px, 3.1vw, 90px); line-height: 1.25; }
+  .tv-xl { font-size: clamp(44px, 6.6vw, 190px); line-height: 1.08; }
+  .flaps { display: flex; gap: 0.06em; font-size: clamp(84px, 14.5vw, 420px); font-weight: 700; line-height: 1; perspective: 6em; }
+  .flap {
+    position: relative; display: grid; place-items: center; width: 0.74em; height: 1.1em; border-radius: 0.07em; color: #17324d;
+    background: linear-gradient(#fff 0 49.6%, #17324d 49.6% 50.4%, #e6f1f1 50.4%);
+    transform-origin: center; animation: flap 620ms cubic-bezier(0.3, 1.25, 0.5, 1) backwards;
+  }
+  .tv-buttons { opacity: 0.6; transition: opacity 150ms; }
+  .tv:hover .tv-buttons, .tv-buttons:focus-within { opacity: 1; }
 }
-::-webkit-scrollbar-track {
-  background: #E3EFEF;
+
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
 }
 ::-webkit-scrollbar-thumb {
-  background: #D9E8E8;
+  background: #b9cbd0;
   border-radius: 9999px;
 }
-::-webkit-scrollbar-thumb:hover {
-  background: #50606A;
+
+@keyframes toast-in {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+.toast {
+  animation: toast-in 160ms ease-out;
+}
+@keyframes flap {
+  from { transform: rotateX(-96deg); }
+}
+@keyframes sheet-in {
+  from { opacity: 0; transform: translateY(20px) scale(0.985); }
+}
+@keyframes veil-in {
+  from { opacity: 0; }
+}
+@keyframes critical-in {
+  from { background-color: #f43f5e; }
+}
+@keyframes ring {
+  25% { transform: rotate(-14deg); }
+  75% { transform: rotate(14deg); }
+}
+@keyframes page-in {
+  from { opacity: 0; transform: translateY(8px); }
+}
+/* The parts of a page arrive from top to bottom. A panel that opens later, such as another tab, arrives the same way. */
+.page-in > * > * { animation: page-in 240ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.page-in > * > :nth-child(2) { animation-delay: 40ms; }
+.page-in > * > :nth-child(3) { animation-delay: 80ms; }
+.page-in > * > :nth-child(n + 4) { animation-delay: 120ms; }
+.veil { animation: veil-in 140ms ease-out; }
+.sheet { animation: sheet-in 220ms cubic-bezier(0.2, 0.9, 0.3, 1); }
+.critical-in { animation: critical-in 900ms ease-out; }
+/* A dialog or message that has closed: a copy of it leaves while the page is already usable. */
+@keyframes leave { to { opacity: 0; } }
+@keyframes sheet-out { to { transform: translateY(12px); } }
+.leaving { animation: leave 150ms ease-in forwards; pointer-events: none; }
+.leaving .sheet { animation: sheet-out 150ms ease-in forwards; }
+
+/* The chosen mark travels from the old button to the new one (utils/motion.ts). */
+[data-glide] { position: relative; isolation: isolate; }
+[data-glide]::before { content: ''; position: absolute; z-index: -1; inset: 0; background: var(--mark); border-radius: inherit; transform-origin: 0 0; }
+[data-glide='pill'] { background-color: transparent !important; border-color: transparent !important; }
+[data-glide='line'] { border-color: transparent !important; }
+[data-glide='line']::before { inset: auto 0 -3px; height: 3px; border-radius: 0; }
+[data-glide='row'] { box-shadow: none !important; }
+[data-glide='row']::before { right: auto; width: 4px; border-radius: 0; }
+
+/* Loading: the shape of the list, breathing from top to bottom. It shows only when an answer takes longer than 150 ms. */
+@keyframes appear { from { opacity: 0; } }
+@keyframes breathe { 50% { opacity: 0.45; } }
+.waiting { animation: appear 200ms 150ms backwards; }
+.blank { display: block; border-radius: 5px; background: #dce7e9; animation: breathe 1.3s ease-in-out infinite; }
+
+/* A button that is working. */
+@keyframes working { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+.btn[aria-busy='true'] { position: relative; overflow: hidden; }
+.btn[aria-busy='true']::after { content: ''; position: absolute; left: 0; bottom: 0; width: 40%; height: 3px; background: #11706c; animation: working 1s ease-in-out infinite; }
+
+/* The queue ticket comes out of the machine. */
+@keyframes feed { from { transform: translateY(-105%); } }
+@keyframes feed-again { 0% { transform: translateY(-105%); } 45%, 75% { transform: none; opacity: 1; } 100% { transform: translateY(30%); opacity: 0; } }
+.paper { display: inline-block; overflow: hidden; }
+.paper > * { animation: feed-again 1.7s cubic-bezier(0.3, 0.8, 0.3, 1) infinite; }
+.paper.once { margin-top: 0.5rem; border-top: 3px solid rgb(0 0 0 / 0.35); display: table; }
+.paper.once > * { animation: feed 520ms 120ms cubic-bezier(0.2, 0.8, 0.3, 1) backwards; }
+.machine { display: grid; justify-items: center; }
+.machine .slot { width: 9rem; height: 7px; border-radius: 9px; background: #17324d; }
+
+@keyframes draw { from { stroke-dashoffset: 1; } }
+.tick > * { stroke-dasharray: 1; animation: draw 260ms ease-out backwards; }
+.tick > path { animation-delay: 200ms; animation-duration: 180ms; }
+@keyframes pop { from { transform: scale(0); } 60% { transform: scale(1.2); } }
+.pop { animation: pop 200ms ease-out; }
+
+/* Sign in: the route of a visit lights up once, from the front desk to the pharmacy. */
+@keyframes stop-on { from { background-color: #5b7083; transform: scale(0.6); } 60% { transform: scale(1.35); } }
+.route-line { animation: bar-in 1.2s 200ms linear backwards; transform-origin: left; }
+.route-stop { animation: stop-on 320ms ease-out backwards; }
+
+/* TV: first the number turns, then the room follows. */
+@keyframes room-in { from { opacity: 0; transform: translateX(-3vw); } }
+.tv-room { animation: room-in 420ms 560ms cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+
+/* Answers on the public site open smoothly in browsers that can do it. */
+@supports (interpolate-size: allow-keywords) {
+  .site details { interpolate-size: allow-keywords; }
+  .site details::details-content { block-size: 0; overflow: clip; transition: block-size 240ms ease-out, content-visibility 240ms allow-discrete; }
+  .site details[open]::details-content { block-size: auto; }
 }
 
-@keyframes pulse-subtle {
-  0%, 100% { opacity: 1; transform: scale(1); }
-  50% { opacity: 0.85; transform: scale(1.02); }
+.ringing { animation: ring 260ms linear infinite; }
+
+/* The patient flow board moves cards between columns. The rest of the page must not fade. */
+::view-transition-old(root), ::view-transition-new(root) { animation: none; }
+::view-transition-group(*) { animation-duration: 420ms; animation-timing-function: cubic-bezier(0.3, 0.8, 0.3, 1); }
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-delay: 0ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
 }
 
-@keyframes float-slow {
-  0%, 100% { transform: translateY(0px) rotate(0deg); }
-  50% { transform: translateY(-10px) rotate(3deg); }
+/* Printing: when a slip or summary is open, print only that sheet. */
+@page {
+  margin: 12mm;
+}
+@media print {
+  /* Browsers drop background colours on paper, which would make the word "Critical" almost invisible. */
+  [data-print], [data-print] * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
+  }
+  body {
+    background: #fff !important;
+    min-height: 0 !important;
+  }
+  body:has([role='dialog'] [data-print]) #root {
+    display: none;
+  }
+  body:has([data-print]) * {
+    visibility: hidden;
+  }
+  body:has([data-print]) [data-print],
+  body:has([data-print]) [data-print] * {
+    visibility: visible;
+  }
+  [data-print] {
+    position: absolute !important;
+    inset: 0 auto auto 0;
+    width: 100% !important;
+    max-width: none !important;
+    max-height: none !important;
+    overflow: visible !important;
+    border: 0 !important;
+    box-shadow: none !important;
+  }
+  body:has([data-print]) .fixed {
+    position: static !important;
+  }
+  [data-noprint],
+  [data-noprint] * {
+    display: none !important;
+  }
 }
 
-@keyframes float-reverse {
-  0%, 100% { transform: translateY(0px) rotate(0deg); }
-  50% { transform: translateY(10px) rotate(-3deg); }
+/* Bars grow once from their base line when a report opens. */
+@media (prefers-reduced-motion: no-preference) {
+  .bar-in { animation: bar-in 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: left; }
+  .bar-up { animation: bar-up 0.6s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; transform-origin: bottom; }
 }
-
-@keyframes shimmer-sweep {
-  0% { transform: translateX(-100%); }
-  100% { transform: translateX(200%); }
-}
-
-@keyframes heartbeat-pulse {
-  0%, 100% { transform: scale(1); }
-  14% { transform: scale(1.15); }
-  28% { transform: scale(1); }
-  42% { transform: scale(1.15); }
-  70% { transform: scale(1); }
-}
-
-@keyframes glow-pulse {
-  0%, 100% { box-shadow: 0 0 15px rgba(94, 234, 212, 0.2); }
-  50% { box-shadow: 0 0 30px rgba(94, 234, 212, 0.6); }
-}
-
-.animate-pulse-subtle {
-  animation: pulse-subtle 3s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.animate-float-slow {
-  animation: float-slow 6s ease-in-out infinite;
-}
-
-.animate-float-reverse {
-  animation: float-reverse 7s ease-in-out infinite;
-}
-
-.animate-heartbeat {
-  animation: heartbeat-pulse 2.2s cubic-bezier(0.4, 0, 0.6, 1) infinite;
-}
-
-.animate-glow {
-  animation: glow-pulse 3s ease-in-out infinite;
-}
-
-.animate-shimmer {
-  position: relative;
-  overflow: hidden;
-}
-.animate-shimmer::after {
-  content: '';
-  position: absolute;
-  top: 0; right: 0; bottom: 0; left: 0;
-  background: linear-gradient(90deg, transparent, rgba(255,255,255,0.2), transparent);
-  animation: shimmer-sweep 2.5s infinite;
-}
+@keyframes bar-in { from { transform: scaleX(0); } }
+@keyframes bar-up { from { transform: scaleY(0); } }

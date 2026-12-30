@@ -1,6 +1,6 @@
 import { Request, Response, NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
-import { AuditLog } from '../models/Schemas';
+import { isLive } from '../config/live';
 
 export interface AuthRequest extends Request {
   user?: {
@@ -12,7 +12,12 @@ export interface AuthRequest extends Request {
   };
 }
 
-const JWT_SECRET = process.env.JWT_SECRET || 'medicare-secret-key-2026-super-secure';
+// The fallback can be read by anyone who has the code, so with it a stranger could sign in as the administrator.
+if (isLive() && !process.env.JWT_SECRET) {
+  console.error('[Sign-in] JWT_SECRET is not set. Add a long random text to the environment. The server did not start.');
+  process.exit(1);
+}
+const JWT_SECRET = process.env.JWT_SECRET || 'only-for-trying-the-system-out';
 
 export const generateToken = (payload: object): string => {
   return jwt.sign(payload, JWT_SECRET, { expiresIn: '7d' });
@@ -48,20 +53,12 @@ export const requireRole = (allowedRoles: string[]) => {
   };
 };
 
-export const logAudit = async (req: AuthRequest, action: string, details: string, patientId?: string) => {
-  try {
-    if (req.user) {
-      await AuditLog.create({
-        userId: req.user.id,
-        userName: req.user.name,
-        userRole: req.user.role,
-        action,
-        details,
-        patientId,
-        ipAddress: req.ip || req.socket.remoteAddress || '127.0.0.1'
-      });
-    }
-  } catch (err) {
-    console.error('[AuditLog] Error logging action:', err);
+/** Every signed-in role except patients, who use the portal endpoints for their own file. */
+export const staffOnly = (req: AuthRequest, res: Response, next: NextFunction) => {
+  if (!req.user || req.user.role === 'patient') {
+    return res.status(403).json({ message: 'Only hospital staff can open this.' });
   }
+  return next();
 };
+
+export const readToken = (token: string) => jwt.verify(token, JWT_SECRET) as { id: string; role: string };

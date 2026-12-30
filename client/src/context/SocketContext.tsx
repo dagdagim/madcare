@@ -1,71 +1,59 @@
 import React, { createContext, useContext, useEffect, useState } from 'react';
 import { io, Socket } from 'socket.io-client';
+import { useAuth } from './AuthContext';
+import { SOCKET_URL } from '../services/api';
+import { clock } from '../clinical/hospitalDay';
+
+export type LiveNotice = { id: number; title: string; message: string; type: string; time: string };
 
 interface SocketContextType {
   socket: Socket | null;
-  notifications: Array<{ id: string; title: string; message: string; type: string; time: string }>;
+  notifications: LiveNotice[];
   addNotification: (title: string, message: string, type?: string) => void;
-  removeNotification: (id: string) => void;
+  removeNotification: (id: number) => void;
 }
 
 const SocketContext = createContext<SocketContextType | undefined>(undefined);
+let nextId = 1;
 
 export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  const { user, token } = useAuth();
   const [socket, setSocket] = useState<Socket | null>(null);
-  const [notifications, setNotifications] = useState<Array<{ id: string; title: string; message: string; type: string; time: string }>>([
-    {
-      id: 'init-1',
-      title: 'MediCare Engine Ready',
-      message: 'Real-time department synchronization active.',
-      type: 'info',
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    }
-  ]);
+  const [notifications, setNotifications] = useState<LiveNotice[]>([]);
 
-  const addNotification = (title: string, message: string, type = 'info') => {
-    const newNotif = {
-      id: Math.random().toString(36).substr(2, 9),
-      title,
-      message,
-      type,
-      time: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-    };
-    setNotifications(prev => [newNotif, ...prev]);
-  };
+  const addNotification = (title: string, message: string, type = 'info') =>
+    setNotifications(list => [
+      { id: nextId++, title, message, type, time: clock(new Date()) },
+      ...list
+    ].slice(0, 30));
 
-  const removeNotification = (id: string) => {
-    setNotifications(prev => prev.filter(n => n.id !== id));
-  };
+  const removeNotification = (id: number) => setNotifications(list => list.filter(n => n.id !== id));
 
+  // Live updates carry patient names, so only signed-in staff connect.
+  const staff = !!user && user.role !== 'patient';
   useEffect(() => {
-    const socketUrl = import.meta.env.VITE_SOCKET_URL || (import.meta.env.PROD ? 'https://madcare.onrender.com' : '/');
-    const socketIo = io(socketUrl, { path: '/socket.io' });
-    setSocket(socketIo);
+    if (!token || !staff) return;
+    const connection = io(SOCKET_URL || '/', { path: '/socket.io', auth: { token } });
 
-    socketIo.on('connect', () => {
-      console.log('[Socket] Connected to server');
-    });
+    connection.on('lab-order-new', (d: any) => addNotification('New lab order', `${d?.order?.patientName || 'A patient'}, ${d?.order?.orderId || ''}`));
+    connection.on('radiology-order-new', (d: any) => addNotification('New scan order', `${d?.order?.patientName || 'A patient'}, ${d?.order?.orderId || ''}`));
+    connection.on('lab-result-ready', (d: any) => addNotification('Lab results ready', d?.patientName || 'Open your patient list to see them.', 'success'));
+    connection.on('radiology-result-ready', (d: any) => addNotification('Scan report ready', d?.patientName || 'Open your patient list to see it.', 'success'));
+    connection.on('pharmacy-rx-new', (d: any) => addNotification('New prescription', `${d?.prescription?.patientName || 'A patient'}, ${d?.prescription?.prescriptionId || ''}`));
+    connection.on('pharmacy-rx-paid', (d: any) => addNotification('Prescription paid', d?.message || 'A prescription is ready to dispense.', 'success'));
 
-    socketIo.on('queue-update', (data: any) => {
-      addNotification('Queue Updated', data.message || 'Patient status updated in queue', 'info');
-    });
+    connection.on('lab-critical', (d: any) => addNotification('Critical lab result', `${d?.patientName}: ${(d?.critical || []).join(', ')}`, 'critical'));
 
-    socketIo.on('lab-order-new', (data: any) => {
-      addNotification('New Lab Request', data.message || `New lab order ${data.order?.orderId}`, 'warning');
-    });
+    // Messages sent during a break are lost, so every open list is read again.
+    connection.io.on('reconnect', () => connection.listeners('queue-update').forEach(refresh => refresh()));
 
-    socketIo.on('lab-result-ready', (data: any) => {
-      addNotification('Lab Results Submitted', `Results for ${data.patientName} are ready for review.`, 'success');
-    });
-
-    socketIo.on('pharmacy-rx-new', (data: any) => {
-      addNotification('New Prescription', `Rx ${data.prescription?.prescriptionId} arrived in Pharmacy.`, 'info');
-    });
-
+    setSocket(connection);
     return () => {
-      socketIo.disconnect();
+      connection.disconnect();
+      setSocket(null);
+      setNotifications([]);
     };
-  }, []);
+  }, [token, staff]);
 
   return (
     <SocketContext.Provider value={{ socket, notifications, addNotification, removeNotification }}>
