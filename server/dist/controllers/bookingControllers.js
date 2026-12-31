@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.checkInAppointment = exports.createPublicAppointment = exports.startDroppingUnpaid = exports.dropUnpaidBookings = exports.getPublicBooking = exports.createAppointment = exports.MINUTES_TO_PAY = void 0;
+exports.missedAppointment = exports.checkInAppointment = exports.createPublicAppointment = exports.startDroppingUnpaid = exports.dropUnpaidBookings = exports.getPublicBooking = exports.createAppointment = exports.MINUTES_TO_PAY = void 0;
 const repo_1 = require("../config/repo");
 const hospitalTime_1 = require("../config/hospitalTime");
 const chapa_1 = require("../services/chapa");
@@ -122,7 +122,7 @@ exports.createPublicAppointment = (0, clinicalControllers_1.handler)(async (req,
     const invoice = await (0, apiControllers_1.newInvoice)({ ...feeBill(department), orderId: appointment.appointmentId, patientId, patientName });
     let payment;
     try {
-        payment = await (0, chapaControllers_1.openPayment)(req, invoice, registration_1.REGISTRATION_FEE, 'Online booking');
+        payment = await (0, chapaControllers_1.openPayment)(req, invoice, registration_1.REGISTRATION_FEE, 'Online booking', true);
     }
     catch (err) {
         console.error('[Bookings] No payment link:', err.message);
@@ -132,16 +132,38 @@ exports.createPublicAppointment = (0, clinicalControllers_1.handler)(async (req,
     // Not booked yet, so no appointment number. It comes with the payment.
     return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status, test, minutesToPay: exports.MINUTES_TO_PAY });
 });
-/** The patient is here. Used when they come on another day than booked, or before the list has let them in. */
+/** The patient is here, on the booked day or on another one. Someone who was marked as a no-show can still come, and does not pay again. */
 exports.checkInAppointment = (0, clinicalControllers_1.handler)(async (req, res) => {
     const appointment = await (0, clinicalControllers_1.findBy)(repo_1.repos.appointments, 'appointmentId', req.params.id, 'Appointment');
-    const visit = appointment.visitId && await repo_1.repos.visits.findOne({ visitId: appointment.visitId });
+    let visit = appointment.visitId && await repo_1.repos.visits.findOne({ visitId: appointment.visitId });
     if (!visit)
         throw new clinicalControllers_1.HttpError(409, 'This booking has no visit yet. Start one from the patient’s file.');
     if (visit.status === 'WAITING_REGISTRATION_PAYMENT')
         throw new clinicalControllers_1.HttpError(409, 'The registration fee is not paid yet.');
+    if (appointment.status === registration_1.NO_SHOW && visit.status === 'NO_SHOW') {
+        if (await repo_1.repos.invoices.count({ visitId: visit.visitId, paymentStatus: (0, repo_1.oneOf)(['UNPAID', 'PARTIAL']) }))
+            throw new clinicalControllers_1.HttpError(409, 'The registration fee is not paid yet.');
+        visit = await repo_1.repos.visits.updateOne({ visitId: visit.visitId, status: 'NO_SHOW' }, { status: 'REGISTERED', calledTo: null, calledAt: null, skippedAt: null }) || visit;
+        await repo_1.repos.appointments.updateOne({ appointmentId: appointment.appointmentId, status: registration_1.NO_SHOW }, { status: 'Scheduled' });
+    }
     const joined = visit.status === 'REGISTERED' ? await (0, registration_1.joinTriage)(visit, appointment) : null;
-    if (joined)
+    const arrived = joined || await (0, registration_1.cameToBooking)(visit.visitId); // Today's patients are on the triage list already.
+    if (arrived)
+        (0, socketHandler_1.emitEvent)('queue-update', { visitId: visit.visitId, message: `${visit.patientName} is here` });
+    if (arrived)
         await (0, apiControllers_1.recordAudit)(req, 'CHECK_IN', `${appointment.appointmentId} checked in, token ${visit.queueToken}`, visit.patientId);
     return res.json(joined || await repo_1.repos.visits.findOne({ visitId: visit.visitId }));
+});
+/** The desk takes someone off the list who did not come at the booked time. */
+exports.missedAppointment = (0, clinicalControllers_1.handler)(async (req, res) => {
+    const appointment = await (0, clinicalControllers_1.findBy)(repo_1.repos.appointments, 'appointmentId', req.params.id, 'Appointment');
+    if (appointment.status !== 'Scheduled')
+        throw new clinicalControllers_1.HttpError(409, 'This booking is not on the list any more.');
+    if ((0, registration_1.slotTime)(appointment).getTime() > Date.now())
+        throw new clinicalControllers_1.HttpError(409, 'The appointment time has not come yet.');
+    const marked = await (0, registration_1.markNoShow)(appointment);
+    if (!marked)
+        throw new clinicalControllers_1.HttpError(409, `${appointment.patientName} is here and was already seen.`);
+    await (0, apiControllers_1.recordAudit)(req, 'NO_SHOW', `${marked.appointmentId} on ${marked.date} ${marked.timeSlot}: the patient did not come`, marked.patientId);
+    return res.json(marked);
 });

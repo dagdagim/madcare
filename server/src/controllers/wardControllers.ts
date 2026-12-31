@@ -1,4 +1,5 @@
-import { atLeast, not, oneOf, repos, createNumbered } from '../config/repo';
+import { atLeast, noneOf, oneOf, repos, createNumbered } from '../config/repo';
+import { CLOSED_VISIT } from '../services/registration';
 import { DAY } from '../config/hospitalTime';
 import { DOSE_TIMES, dueTimes, EARLY_BY, endOf, LATE_AFTER, MIN_GAP_HOURS } from '../services/wardSchedule';
 import { checkPrescription } from '../services/prescriptionSafety';
@@ -25,7 +26,7 @@ export const createAdmission = handler(async (req, res) => {
   if (await repos.admissions.findOne({ patientId, status: 'ADMITTED' })) throw new HttpError(409, `${patient.fullName} is already admitted.`);
   if (await repos.admissions.findOne({ wardName, roomNo, bedNo, status: 'ADMITTED' })) throw new HttpError(409, `${bedNo} in ${roomNo}, ${wardName} is occupied. Choose another bed.`);
 
-  const visit = await repos.visits.findOne({ patientId, status: not('DISCHARGED') }) || await createNumbered(repos.visits, 'visitId', 'VIS', 8915, {
+  const visit = await repos.visits.findOne({ patientId, status: noneOf(CLOSED_VISIT) }) || await createNumbered(repos.visits, 'visitId', 'VIS', 8915, {
     patientId, patientName: patient.fullName, visitType: 'Inpatient', department: wardName,
     reasonForVisit: 'Direct admission', queueToken: 'IP', status: 'ADMITTED', registrationDate: new Date()
   });

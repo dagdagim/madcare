@@ -42,14 +42,14 @@ const getOpenVisit = async (visitId) => {
     const visit = await repo_1.repos.visits.findOne({ visitId });
     if (!visit)
         throw new httpError_1.HttpError(404, 'Visit not found');
-    if (visit.status === 'DISCHARGED')
+    if (registration_1.CLOSED_VISIT.includes(visit.status))
         throw new httpError_1.HttpError(409, 'This visit is already finished. Start a new visit first.');
     return visit;
 };
 /** Moves an outpatient along the pathway. Ward patients stay ADMITTED and finished visits stay finished. */
 const moveVisit = async (visitId, status, message) => {
     const visit = await repo_1.repos.visits.findOne({ visitId });
-    if (visit && !['ADMITTED', 'DISCHARGED'].includes(visit.status)) {
+    if (visit && !['ADMITTED', ...registration_1.CLOSED_VISIT].includes(visit.status)) {
         await repo_1.repos.visits.updateOne({ visitId }, { status, skippedAt: null });
     }
     (0, socketHandler_1.emitEvent)('queue-update', { visitId, status, message });

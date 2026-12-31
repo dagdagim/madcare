@@ -4,7 +4,7 @@ import { PatientChart } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { CarePathway } from '../components/CarePathway';
 import { VisitSummary } from '../components/VisitSummary';
-import { bloodGroupOf } from '../clinical/pathway';
+import { bloodGroupOf, isClosed } from '../clinical/pathway';
 import { directions, directionsAm } from '../clinical/directions';
 import { hospitalDate } from '../clinical/hospitalDay';
 import { errorText } from '../utils/notify';
@@ -25,12 +25,12 @@ export const PatientPortalPage: React.FC = () => {
   if (!chart) return <p className="p-10 text-center text-sm text-muted-navy">Opening your record…</p>;
 
   const { patient } = chart;
-  const current = chart.visits.find(v => v.status !== 'DISCHARGED');
+  const current = chart.visits.find(v => !isClosed(v.status));
   const medicines = chart.prescriptions.filter(rx => rx.status !== 'CANCELLED');
   const labs = chart.labOrders.filter(o => o.orderStatus === 'COMPLETED');
   const scans = chart.radiologyOrders.filter(o => o.orderStatus === 'COMPLETED');
   const today = hospitalDate();
-  const upcoming = chart.appointments.filter(a => a.date >= today && !['Completed', 'Cancelled'].includes(a.status));
+  const upcoming = chart.appointments.filter(a => a.date >= today && !['Completed', 'Cancelled', 'No-show', 'Awaiting payment'].includes(a.status));
   const summaryVisit = chart.visits.find(v => v.visitId === openVisit);
   const summaryNote = chart.notes.find(n => n.visitId === openVisit);
 

@@ -2,6 +2,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 exports.recordDose = exports.getDueDoses = exports.getWardMedicines = exports.stopWardMedicine = exports.orderWardMedicine = exports.previewWardMedicine = exports.dischargeAdmission = exports.createAdmission = exports.OUTCOMES = void 0;
 const repo_1 = require("../config/repo");
+const registration_1 = require("../services/registration");
 const hospitalTime_1 = require("../config/hospitalTime");
 const wardSchedule_1 = require("../services/wardSchedule");
 const prescriptionSafety_1 = require("../services/prescriptionSafety");
@@ -29,7 +30,7 @@ exports.createAdmission = (0, clinicalControllers_1.handler)(async (req, res) =>
         throw new clinicalControllers_1.HttpError(409, `${patient.fullName} is already admitted.`);
     if (await repo_1.repos.admissions.findOne({ wardName, roomNo, bedNo, status: 'ADMITTED' }))
         throw new clinicalControllers_1.HttpError(409, `${bedNo} in ${roomNo}, ${wardName} is occupied. Choose another bed.`);
-    const visit = await repo_1.repos.visits.findOne({ patientId, status: (0, repo_1.not)('DISCHARGED') }) || await (0, repo_1.createNumbered)(repo_1.repos.visits, 'visitId', 'VIS', 8915, {
+    const visit = await repo_1.repos.visits.findOne({ patientId, status: (0, repo_1.noneOf)(registration_1.CLOSED_VISIT) }) || await (0, repo_1.createNumbered)(repo_1.repos.visits, 'visitId', 'VIS', 8915, {
         patientId, patientName: patient.fullName, visitType: 'Inpatient', department: wardName,
         reasonForVisit: 'Direct admission', queueToken: 'IP', status: 'ADMITTED', registrationDate: new Date()
     });

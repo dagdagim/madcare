@@ -61,8 +61,8 @@ import { callPatient, getDisplay, skipPatient } from '../controllers/displayCont
 import { getReminders, runReminders } from '../controllers/reminderControllers';
 import { changePassword, closeUser, createUser, getCurrentUser, getUsers, login, reopenUser, resetPassword } from '../controllers/accountControllers';
 import { getPatientNumber, textPatientNumber } from '../controllers/patientNumberController';
-import { checkInAppointment, createAppointment, createPublicAppointment, getPublicBooking } from '../controllers/bookingControllers';
-import { cancelChapa, chapaCalled, chapaRefunded, getChapa, getChapaPayment, getPublicPayment, startChapa } from '../controllers/chapaControllers';
+import { checkInAppointment, createAppointment, createPublicAppointment, getPublicBooking, missedAppointment } from '../controllers/bookingControllers';
+import { cancelChapa, chapaCalled, chapaRefunded, getChapa, getChapaPayment, getPublicPayment, retryPublicPayment, startChapa } from '../controllers/chapaControllers';
 import { getMinistryReport } from '../controllers/ministryReportController';
 
 const router = Router();
@@ -164,11 +164,13 @@ router.post('/billing/chapa/:txRef/cancel', verifyToken, cashDesk, cancelChapa);
 router.post('/billing/chapa/:txRef/refunded', verifyToken, requireRole(['cashier', 'accountant']), chapaRefunded);
 router.all('/public/chapa', chapaCalled);
 router.get('/public/payments/:txRef', getPublicPayment);
+router.post('/public/payments/:txRef/again', retryPublicPayment);
 
 // Appointments
 router.get('/appointments', verifyToken, staffOnly, getAppointments);
 router.post('/appointments', verifyToken, staffOnly, createAppointment);
 router.post('/appointments/:id/check-in', verifyToken, cashDesk, checkInAppointment);
+router.post('/appointments/:id/no-show', verifyToken, cashDesk, missedAppointment);
 router.get('/public/booking', getPublicBooking);
 router.post('/public/appointments', createPublicAppointment);
 

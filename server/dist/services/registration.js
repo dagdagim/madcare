@@ -1,12 +1,17 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.startBookings = exports.admitTodaysBookings = exports.registrationPaid = exports.joinTriage = exports.isSlot = exports.AWAITING_PAYMENT = exports.REGISTRATION_FEE = void 0;
+exports.startBookings = exports.closeMissedBookings = exports.markNoShow = exports.cameToBooking = exports.admitTodaysBookings = exports.registrationPaid = exports.joinTriage = exports.slotTime = exports.isSlot = exports.CLOSED_VISIT = exports.NO_SHOW = exports.AWAITING_PAYMENT = exports.REGISTRATION_FEE = void 0;
 const repo_1 = require("../config/repo");
 const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
 exports.REGISTRATION_FEE = 100;
 /** An online booking whose fee is not paid yet. Nobody sees it as booked, and it has no visit. */
 exports.AWAITING_PAYMENT = 'Awaiting payment';
+/** The patient did not come. The booking and its visit are kept, but they leave every list of people who wait. */
+exports.NO_SHOW = 'No-show';
+exports.CLOSED_VISIT = ['DISCHARGED', 'NO_SHOW'];
+const NOT_SEEN = ['WAITING_REGISTRATION_PAYMENT', 'REGISTERED', 'WAITING_TRIAGE'];
+const DAYS_TO_COME = 2;
 const isSlot = (value) => typeof value === 'string' && /^(0?[1-9]|1[0-2]):[0-5]\d (AM|PM)$/.test(value);
 exports.isSlot = isSlot;
 const slotTime = (a) => {
@@ -16,6 +21,7 @@ const slotTime = (a) => {
     const [hour, minute] = clock.split(':').map(Number);
     return (0, hospitalTime_1.at)(a.date, `${String((hour % 12) + (half === 'PM' ? 12 : 0)).padStart(2, '0')}:${String(minute).padStart(2, '0')}`);
 };
+exports.slotTime = slotTime;
 /**
  * Puts a booked visit on the triage list. Its place there follows `since`, not the day it was booked,
  * or a booking from last week would pass everyone who is already waiting.
@@ -31,8 +37,11 @@ const joinTriage = async (visit, appointment, since = new Date()) => {
     return joined;
 };
 exports.joinTriage = joinTriage;
-/** On the day itself a booked patient waits from the appointment time on, even when they paid at home in the morning. */
-const joinForAppointment = (visit, appointment) => (0, exports.joinTriage)(visit, appointment, new Date(Math.max(Date.now(), slotTime(appointment).getTime())));
+/**
+ * On the day itself a booked patient waits from the appointment time on, even when they paid at home in the morning.
+ * Nobody has seen them yet, so the booking stays "Scheduled" until the desk checks them in or a nurse takes them.
+ */
+const joinForAppointment = (visit, appointment) => (0, exports.joinTriage)(visit, undefined, new Date(Math.max(Date.now(), (0, exports.slotTime)(appointment).getTime())));
 const settle = async (visit, appointment) => {
     if (appointment.date <= (0, hospitalTime_1.localDate)())
         await joinForAppointment(visit, appointment);
@@ -79,17 +88,48 @@ const admitTodaysBookings = async () => {
     const today = (0, hospitalTime_1.localDate)();
     for (const visit of await repo_1.repos.visits.find({ status: 'REGISTERED' })) {
         const appointment = await repo_1.repos.appointments.findOne({ visitId: visit.visitId });
-        if (appointment && appointment.date <= today)
+        if (appointment?.status === 'Scheduled' && appointment.date <= today)
             await joinForAppointment(visit, appointment);
     }
 };
 exports.admitTodaysBookings = admitTodaysBookings;
+/** They are here: the desk checked them in, or a nurse took them. */
+const cameToBooking = (visitId) => repo_1.repos.appointments.updateOne({ visitId, status: (0, repo_1.oneOf)(['Scheduled', exports.NO_SHOW]) }, { status: 'Checked-In' });
+exports.cameToBooking = cameToBooking;
+/** Takes a booking off the lists. Returns null when the patient was already seen. The nurse may be faster, so the visit decides. */
+const markNoShow = async (appointment) => {
+    if (appointment.visitId && !await repo_1.repos.visits.updateOne({ visitId: appointment.visitId, status: (0, repo_1.oneOf)(NOT_SEEN) }, { status: 'NO_SHOW' })) {
+        await (0, exports.cameToBooking)(appointment.visitId);
+        return null;
+    }
+    const marked = await repo_1.repos.appointments.updateOne({ appointmentId: appointment.appointmentId, status: 'Scheduled' }, { status: exports.NO_SHOW });
+    if (marked)
+        (0, socketHandler_1.emitEvent)('queue-update', { visitId: marked.visitId, message: `${marked.patientName} did not come to the appointment on ${marked.date}` });
+    return marked;
+};
+exports.markNoShow = markNoShow;
+/** Two days after its time, a booking nobody came to leaves the list by itself. */
+const closeMissedBookings = async (now = Date.now()) => {
+    for (const a of await repo_1.repos.appointments.find({ status: 'Scheduled', date: (0, repo_1.before)((0, hospitalTime_1.addDays)((0, hospitalTime_1.localDate)(new Date(now)), 1 - DAYS_TO_COME)) })) {
+        if ((0, exports.slotTime)(a).getTime() + DAYS_TO_COME * hospitalTime_1.DAY > now)
+            continue;
+        // A follow-up has no visit of its own. The patient came if a visit was started on that day or later.
+        const came = !a.visitId && (await repo_1.repos.visits.find({ patientId: a.patientId })).some(v => !['NO_SHOW', 'REGISTERED', 'WAITING_REGISTRATION_PAYMENT'].includes(v.status) && (0, hospitalTime_1.localDate)(v.registrationDate) >= a.date);
+        if (came)
+            await repo_1.repos.appointments.updateOne({ appointmentId: a.appointmentId, status: 'Scheduled' }, { status: 'Checked-In' });
+        else
+            await (0, exports.markNoShow)(a);
+    }
+};
+exports.closeMissedBookings = closeMissedBookings;
 let running = false;
 const check = async () => {
     if (running)
         return;
     running = true;
     try {
+        // First, so that someone who never came is not put on the triage list after a long sleep.
+        await (0, exports.closeMissedBookings)();
         await (0, exports.admitTodaysBookings)();
     }
     catch (err) {

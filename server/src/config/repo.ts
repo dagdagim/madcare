@@ -1,4 +1,4 @@
-import { and, desc, eq, getTableColumns, getTableName, gte, ilike, inArray, isNull, lt, or, sql, SQL } from 'drizzle-orm';
+import { and, desc, eq, getTableColumns, getTableName, gte, ilike, inArray, isNull, lt, notInArray, or, sql, SQL } from 'drizzle-orm';
 import { PgColumn, PgTable } from 'drizzle-orm/pg-core';
 import { db } from '../db/client';
 import * as schema from '../db/schema';
@@ -13,10 +13,12 @@ class Op {
   constructor(public build: (column: PgColumn, cast: (v: unknown) => any) => SQL | undefined) {}
 }
 export const not = (value: unknown) => new Op((c, cast) => sql`${c} is distinct from ${sql.param(cast(value), c)}`);
+export const noneOf = (values: unknown[]) => new Op((c, cast) => notInArray(c, values.map(cast)));
 export const oneOf = (values: unknown[]) => new Op((c, cast) => {
   const known = values.filter(v => v !== null).map(cast);
   return or(known.length ? inArray(c, known) : sql`false`, values.includes(null) ? isNull(c) : undefined);
 });
+export const before = (value: unknown) => new Op((c, cast) => lt(c, cast(value)));
 export const atLeast = (value: unknown) => new Op((c, cast) => gte(c, cast(value)));
 export const between = (from: Date, to: Date) => new Op((c, cast) => and(gte(c, cast(from)), lt(c, cast(to))));
 export const contains = (value: string) => new Op(c => ilike(c, `%${value.replace(/[\\%_]/g, '\\$&')}%`));

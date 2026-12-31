@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, MapPin, Phone, Plus } from 'lucide-react';
 import { BookingDialog, BookingStart } from './site/BookingDialog';
+import { returningBooking } from './site/bookingPayment';
 import { CONCERNS, DOCTORS, HOURS, QUESTIONS, SERVICES } from './site/content';
 import { useRows } from '../utils/motion';
 import { VisitModel } from './site/VisitModel';
@@ -14,7 +15,7 @@ const Mark = () => <svg viewBox="0 0 32 32" className="w-9 h-9 shrink-0" aria-hi
 
 /** The hospital's public website. */
 export const PortfolioPage: React.FC = () => {
-  const [booking, setBooking] = useState<BookingStart | null>(null);
+  const [booking, setBooking] = useState<BookingStart | null>(() => { const back = returningBooking(); return back && { back }; });
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
   const list = useRows<HTMLUListElement>('doctors', 'transparent');

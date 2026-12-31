@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { CheckCircle2, Printer } from 'lucide-react';
-import { bookingStateApi, createPublicAppointmentApi } from '../../services/api';
-import { IBookingState, IPublicBooking } from '../../types';
-import { BookingFee, usePayment } from './BookingFee';
+import { bookingStateApi, createPublicAppointmentApi, retryPublicPaymentApi } from '../../services/api';
+import { IBookingState } from '../../types';
+import { BookingForm, forgetBooking, keepBooking, PendingBooking, usePayment } from './bookingPayment';
 import { Modal } from '../../components/Modal';
 import { hospitalDate, shiftDay } from '../../clinical/hospitalDay';
 import { errorText } from '../../utils/notify';
@@ -13,17 +13,46 @@ const ANY = 'Any available doctor';
 const tomorrow = () => shiftDay(hospitalDate(), 1);
 const readable = (date: string) => new Date(`${date}T12:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
 
-export interface BookingStart { department?: string; doctorName?: string; reason?: string }
+export interface BookingStart { department?: string; doctorName?: string; reason?: string; back?: { pending: PendingBooking; fromChapa: boolean } }
+/** After paying, the confirmation can take a moment. After giving up there is nothing to wait for. */
+const WAIT = { paid: 30000, gaveUp: 5000 };
 
 export const BookingDialog: React.FC<{ start: BookingStart; onClose: () => void }> = ({ start, onClose }) => {
-  const [form, setForm] = useState({
+  const [form, setForm] = useState<BookingForm>(start.back?.pending.form || {
     patientName: '', patientPhone: '', patientEmail: '', gender: '', age: '', department: start.department || DEPARTMENTS[0], doctorName: start.doctorName || ANY, date: tomorrow(), timeSlot: TIMES[1], reason: start.reason || ''
   });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [booked, setBooked] = useState<IPublicBooking | null>(null);
+  const [pending, setPending] = useState<PendingBooking | null>(start.back?.pending || null);
+  const [fromChapa, setFromChapa] = useState(!!start.back?.fromChapa);
+  const [leaving, setLeaving] = useState('');
+  const [waited, setWaited] = useState(false);
   const [online, setOnline] = useState<IBookingState | null>(null);
-  const paid = usePayment(booked);
+  const paid = usePayment(leaving ? undefined : pending?.txRef);
+  const notPaid = !!paid?.failed || waited;
+  useEffect(() => {
+    setWaited(false);
+    if (!pending || leaving) return;
+    const t = window.setTimeout(() => setWaited(true), fromChapa ? WAIT.paid : WAIT.gaveUp);
+    return () => clearTimeout(t);
+  }, [pending, leaving, fromChapa]);
+  // The Back button can show this page exactly as it was left.
+  useEffect(() => {
+    const back = (e: PageTransitionEvent) => { if (e.persisted) { setFromChapa(false); setLeaving(''); } };
+    window.addEventListener('pageshow', back);
+    return () => window.removeEventListener('pageshow', back);
+  }, []);
+  // A paid booking is finished. Loading the page again starts a new one.
+  useEffect(() => { if (paid?.status === 'PAID') forgetBooking(); }, [paid?.status]);
+  const close = () => { forgetBooking(); onClose(); };
+  const startOver = () => { forgetBooking(); setPending(null); setError(''); };
+  const goToChapa = (txRef: string, checkoutUrl: string) => {
+    const next = { txRef, form: pending ? pending.form : form };
+    keepBooking(next);
+    setPending(next);
+    setLeaving(checkoutUrl);
+    window.location.assign(checkoutUrl);
+  };
   // Without an answer the form still opens: the server decides when it is sent.
   useEffect(() => { bookingStateApi().then(r => setOnline(r.data), () => undefined); }, []);
   const set = (changes: Partial<typeof form>) => setForm(f => ({ ...f, ...changes }));
@@ -34,7 +63,8 @@ export const BookingDialog: React.FC<{ start: BookingStart; onClose: () => void 
     setBusy(true);
     setError('');
     try {
-      setBooked((await createPublicAppointmentApi(form)).data);
+      const { data } = await createPublicAppointmentApi(form);
+      goToChapa(data.txRef, data.checkoutUrl);
     } catch (err) {
       setError(errorText(err, 'The appointment was not booked. Try again, or call us.'));
     } finally {
@@ -42,36 +72,69 @@ export const BookingDialog: React.FC<{ start: BookingStart; onClose: () => void 
     }
   };
 
-  if (booked && paid?.status === 'PAID') {
+  const again = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      const { data } = await retryPublicPaymentApi(pending!.txRef);
+      if (data.checkoutUrl) return goToChapa(data.txRef, data.checkoutUrl);
+      // It was paid after all.
+      setPending({ ...pending!, txRef: data.txRef });
+    } catch (err: any) {
+      if (err?.response?.status === 409) { startOver(); setError(errorText(err, 'This booking was dropped. Book again.')); } else setError(errorText(err, 'Chapa did not answer. Try again.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  if (pending && paid?.status === 'PAID') {
+    const date = paid.date || form.date, timeSlot = paid.timeSlot || form.timeSlot, mine = pending.form;
     return (
-      <Modal title="Your appointment is booked" onClose={onClose} footer={<><button className="btn btn-quiet" onClick={() => window.print()}><Printer className="w-4 h-4" />Print</button><button className="btn btn-primary" onClick={onClose}>Done</button></>}>
+      <Modal title="Your appointment is booked" onClose={close} footer={<><button className="btn btn-quiet" onClick={() => window.print()}><Printer className="w-4 h-4" />Print</button><button className="btn btn-primary" onClick={close}>Done</button></>}>
         <div data-print className="space-y-5">
           <div className="paper once !block"><div className="ticket !flex justify-between !px-7 !py-5 !rounded-2xl !bg-brand-600 !text-white big-notch"><span className="text-sm font-normal">MediCare<span className="block">Appointment</span></span><span className="text-2xl">{paid.appointmentId}</span></div></div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-3 text-sm">
-            <div className="col-span-2"><dt className="hint">When</dt><dd className="text-lg font-bold">{readable(form.date)}, {form.timeSlot}</dd></div>
-            <div><dt className="hint">Patient</dt><dd className="font-bold">{form.patientName}</dd></div><div><dt className="hint">Phone</dt><dd className="font-bold">{form.patientPhone}</dd></div>
-            <div><dt className="hint">Department</dt><dd className="font-bold">{form.department}</dd></div><div><dt className="hint">Doctor</dt><dd className="font-bold">{form.doctorName}</dd></div>
+            <div className="col-span-2"><dt className="hint">When</dt><dd className="text-lg font-bold">{readable(date)}, {timeSlot}</dd></div>
+            {mine && <><div><dt className="hint">Patient</dt><dd className="font-bold">{mine.patientName}</dd></div><div><dt className="hint">Phone</dt><dd className="font-bold">{mine.patientPhone}</dd></div>
+              <div><dt className="hint">Department</dt><dd className="font-bold">{mine.department}</dd></div><div><dt className="hint">Doctor</dt><dd className="font-bold">{mine.doctorName}</dd></div></>}
           </dl>
-          <p className="rounded-xl border border-green-200 bg-green-50 text-green-900 p-4 text-sm flex gap-3"><CheckCircle2 className="w-5 h-5 shrink-0" /><span><strong className="block">{booked.amount} ETB is paid</strong>{paid.texted ? 'We sent an SMS with your patient ID and appointment number.' : 'Write down your appointment number.'} You do not queue to pay.<span lang="am" className="block mt-1">ክፍያዎ ደርሶናል። እናመሰግናለን።</span></span></p>
+          <p className="rounded-xl border border-green-200 bg-green-50 text-green-900 p-4 text-sm flex gap-3"><CheckCircle2 className="w-5 h-5 shrink-0" /><span><strong className="block">{paid.amount} ETB is paid</strong>{paid.texted ? 'We sent an SMS with your patient ID and appointment number.' : 'Write down your appointment number.'} You do not queue to pay.<span lang="am" className="block mt-1">ክፍያዎ ደርሶናል። እናመሰግናለን።</span></span></p>
           <p className="text-sm">Come to reception ten minutes early with this number or your phone number.</p>
         </div>
       </Modal>
     );
   }
 
-  if (booked && (paid?.status === 'REVIEW' || paid?.status === 'REFUNDED')) return (
-    <Modal title="Your payment needs a check" onClose={onClose} footer={<button className="btn btn-primary" onClick={onClose}>Close</button>}>
+  if (pending && (paid?.status === 'REVIEW' || paid?.status === 'REFUNDED')) return (
+    <Modal title="Your payment needs a check" onClose={close} footer={<button className="btn btn-primary" onClick={close}>Close</button>}>
       <p className="text-sm">Chapa received your money, but the booking could not take it. Call the hospital with your Chapa receipt, so we can give it back or book you in.</p>
     </Modal>
   );
-  if (booked && paid?.status === 'CANCELLED') return (
-    <Modal title="The booking was dropped" onClose={onClose} footer={<button className="btn btn-primary" onClick={() => setBooked(null)}>Book again</button>}>
-      <p className="text-sm">The fee was not paid in time, so nothing is booked. What you filled in is still here.</p>
+  if (pending && paid?.status === 'CANCELLED') return (
+    <Modal title="The booking was dropped" onClose={close} footer={<button className="btn btn-primary" onClick={startOver}>Book again</button>}>
+      <p className="text-sm">The fee was not paid, so nothing is booked.{pending.form && ' What you filled in is still here.'}</p>
     </Modal>
   );
-  if (booked) return (
-    <Modal title="Pay to confirm your appointment" onClose={onClose} footer={<button className="btn btn-quiet" onClick={onClose}>Cancel</button>}>
-      <div className="space-y-5"><p className="text-sm"><strong>{readable(form.date)}, {form.timeSlot}</strong><span className="block text-muted-navy">{form.patientName}, {form.department}</span></p><BookingFee booked={booked} /></div>
+  if (pending && leaving) return (
+    <Modal title="Taking you to Chapa" onClose={close}>
+      <p role="status" className="text-sm">You pay on Chapa’s page and then come back here. <a className="link" href={leaving}>Open Chapa</a> if nothing happens.</p>
+      <p lang="am" className="text-sm mt-2">ወደ ቻፓ የክፍያ ገጽ እየወሰድንዎት ነው።</p>
+    </Modal>
+  );
+  if (pending && !notPaid) return (
+    <Modal title="Checking your payment" onClose={close}>
+      <p role="status" className="text-sm">One moment. We are asking Chapa whether your payment arrived.</p>
+      <p lang="am" className="text-sm mt-2">ክፍያዎን እያረጋገጥን ነው። ትንሽ ይጠብቁ።</p>
+    </Modal>
+  );
+  if (pending) return (
+    <Modal title="The payment did not go through" onClose={close} footer={<><button className="btn btn-quiet" onClick={close}>Cancel</button><button className="btn btn-primary" disabled={busy} aria-busy={busy} onClick={again}>{busy ? 'One moment…' : 'Try again'}</button></>}>
+      <div role="alert" className="space-y-3 text-sm">
+        <p>Chapa has not confirmed a payment, so <strong>nothing is booked</strong>.{pending.form && ` ${readable(pending.form.date)}, ${pending.form.timeSlot} is not reserved for you yet.`}</p>
+        <p lang="am">ክፍያው አልተሳካም፤ ቀጠሮ አልተያዘም። እንደገና ይሞክሩ።</p>
+        <p className="hint">If you have just paid, wait a moment before you try again. This page changes by itself when the payment arrives.</p>
+        {error && <p className="rounded-xl border border-rose-300 bg-rose-50 text-rose-900 p-3">{error}</p>}
+      </div>
     </Modal>
   );
   if (online && !online.open) return (
@@ -99,7 +162,7 @@ export const BookingDialog: React.FC<{ start: BookingStart; onClose: () => void 
           <label><span className="label">Email (optional)</span><input type="email" autoComplete="email" className="field !py-2.5" value={form.patientEmail} onChange={e => set({ patientEmail: e.target.value })} /></label>
         </fieldset>
         {online?.test && <p className="text-sm font-semibold text-amber-900 bg-amber-50 rounded-xl py-2 px-3">Test payments: no real money moves yet. To see a doctor, call us or come to reception.</p>}
-        <p className="text-sm">Next you pay the {online?.fee ?? 100} ETB registration fee with Chapa. The appointment is booked when it is paid.</p>
+        <p className="text-sm">Next you go to Chapa’s page to pay the {online?.fee ?? 100} ETB registration fee, and then come back here. The appointment is booked only when it is paid.</p>
         {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-sm p-3">{error}</p>}
       </form>
     </Modal>

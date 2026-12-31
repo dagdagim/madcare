@@ -11,6 +11,8 @@ export const STAGES = [
   { id: 'done', label: 'Finished', statuses: ['DISCHARGED'] }
 ];
 
+/** Finished, or the patient never came. */
+export const isClosed = (status: string) => ['DISCHARGED', 'NO_SHOW'].includes(status);
 export const stageIndex = (status: string) => STAGES.findIndex(s => s.statuses.includes(status));
 
 export const TRIAGE_LEVELS = [

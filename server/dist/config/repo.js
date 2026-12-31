@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.createNumbered = exports.nextId = exports.repos = exports.toRow = exports.DatabaseError = exports.append = exports.plus = exports.contains = exports.between = exports.atLeast = exports.oneOf = exports.not = void 0;
+exports.createNumbered = exports.nextId = exports.repos = exports.toRow = exports.DatabaseError = exports.append = exports.plus = exports.contains = exports.between = exports.atLeast = exports.before = exports.oneOf = exports.noneOf = exports.not = void 0;
 const drizzle_orm_1 = require("drizzle-orm");
 const client_1 = require("../db/client");
 const schema = __importStar(require("../db/schema"));
@@ -49,11 +49,15 @@ class Op {
 }
 const not = (value) => new Op((c, cast) => (0, drizzle_orm_1.sql) `${c} is distinct from ${drizzle_orm_1.sql.param(cast(value), c)}`);
 exports.not = not;
+const noneOf = (values) => new Op((c, cast) => (0, drizzle_orm_1.notInArray)(c, values.map(cast)));
+exports.noneOf = noneOf;
 const oneOf = (values) => new Op((c, cast) => {
     const known = values.filter(v => v !== null).map(cast);
     return (0, drizzle_orm_1.or)(known.length ? (0, drizzle_orm_1.inArray)(c, known) : (0, drizzle_orm_1.sql) `false`, values.includes(null) ? (0, drizzle_orm_1.isNull)(c) : undefined);
 });
 exports.oneOf = oneOf;
+const before = (value) => new Op((c, cast) => (0, drizzle_orm_1.lt)(c, cast(value)));
+exports.before = before;
 const atLeast = (value) => new Op((c, cast) => (0, drizzle_orm_1.gte)(c, cast(value)));
 exports.atLeast = atLeast;
 const between = (from, to) => new Op((c, cast) => (0, drizzle_orm_1.and)((0, drizzle_orm_1.gte)(c, cast(from)), (0, drizzle_orm_1.lt)(c, cast(to))));

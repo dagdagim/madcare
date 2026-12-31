@@ -5,7 +5,7 @@ import { atLeast, createNumbered, not, oneOf, plus, Repo, repos } from '../confi
 import { checkPrescription, SafetyAlert } from '../services/prescriptionSafety';
 import { analytesFor, askedFor, flagFor, readingFor } from '../services/labReference';
 import { closeChapaLink } from '../services/chapa';
-import { registrationPaid } from '../services/registration';
+import { CLOSED_VISIT, registrationPaid } from '../services/registration';
 import { confirmBloodGroup } from '../services/patientDetails';
 import { wrongSexTests } from '../services/sexCheck';
 import { HttpError } from '../config/httpError';
@@ -40,14 +40,14 @@ const refuseWrongSex = async (patientId: string, names: string[]) => {
 const getOpenVisit = async (visitId: string) => {
   const visit = await repos.visits.findOne({ visitId });
   if (!visit) throw new HttpError(404, 'Visit not found');
-  if (visit.status === 'DISCHARGED') throw new HttpError(409, 'This visit is already finished. Start a new visit first.');
+  if (CLOSED_VISIT.includes(visit.status)) throw new HttpError(409, 'This visit is already finished. Start a new visit first.');
   return visit;
 };
 
 /** Moves an outpatient along the pathway. Ward patients stay ADMITTED and finished visits stay finished. */
 const moveVisit = async (visitId: string, status: string, message: string) => {
   const visit = await repos.visits.findOne({ visitId });
-  if (visit && !['ADMITTED', 'DISCHARGED'].includes(visit.status)) {
+  if (visit && !['ADMITTED', ...CLOSED_VISIT].includes(visit.status)) {
     await repos.visits.updateOne({ visitId }, { status, skippedAt: null });
   }
   emitEvent('queue-update', { visitId, status, message });

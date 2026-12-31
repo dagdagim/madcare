@@ -43,12 +43,19 @@ const ask = async (method: string, path: string, body?: object) => {
   return { ok: response.ok, reply };
 };
 
+/** Where Chapa sends the patient after paying. Only the hospital's own website, whatever the request says. */
+export const backToWebsite = (origin: string | undefined, txRef: string) => {
+  const site = isLive() ? process.env.WEBSITE_URL || 'https://madcare-1.onrender.com' : /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin || '') ? origin! : 'http://localhost:3000';
+  return `${site.replace(/\/$/, '')}/?booking=${encodeURIComponent(txRef)}`;
+};
+
 /** Chapa learns the bill number and the amount. Names and services are health details, so they are not sent. */
-export const openCheckout = async (payment: { txRef: string; invoiceId: string; amount: number }): Promise<string> => {
+export const openCheckout = async (payment: { txRef: string; invoiceId: string; amount: number; returnUrl?: string }): Promise<string> => {
   const server = process.env.SERVER_URL || process.env.RENDER_EXTERNAL_URL;
   const { ok, reply } = await ask('POST', '/transaction/initialize', {
     amount: String(payment.amount), currency: 'ETB', tx_ref: payment.txRef,
     ...(server ? { callback_url: `${server.replace(/\/$/, '')}/api/public/chapa` } : {}),
+    ...(payment.returnUrl ? { return_url: payment.returnUrl } : {}),
     customization: { title: 'Hospital bill', description: `Bill ${payment.invoiceId}` }
   });
   const link = reply?.data?.checkout_url;

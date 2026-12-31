@@ -10,7 +10,7 @@ const { viaSmsHub } = load('../dist/services/sms.js');
 const { chapaStatus } = load('../dist/services/chapa.js');
 const { bookingPaidText } = load('../dist/services/bookingText.js');
 
-const paid = {}, texts = [];
+const paid = {}, failed = {}, started = {}, texts = [];
 let chapaDown = false, smsDown = false, amounts = {};
 const listen = (port, reply) => new Promise(done => {
   const server = http.createServer((req, res) => {
@@ -23,8 +23,9 @@ test.before(async () => {
   servers = [await listen(process.env.CHAPA_STUB_PORT, (req, body) => {
     if (chapaDown) return [503, {}];
     const ref = req.url.split('/').pop();
-    if (req.method === 'POST') { amounts[body.tx_ref] = body.amount; return [200, { data: { checkout_url: `https://checkout.example/${body.tx_ref}` } }]; }
+    if (req.method === 'POST') { amounts[body.tx_ref] = body.amount; started[body.tx_ref] = body; return [200, { data: { checkout_url: `https://checkout.example/${body.tx_ref}` } }]; }
     if (req.method === 'PUT') return [200, {}];
+    if (failed[ref] && !paid[ref]) return [200, { data: { status: 'failed', tx_ref: ref } }];
     return paid[ref] ? [200, { data: { status: 'success', currency: 'ETB', amount: Number(amounts[ref]), reference: 'CH2', tx_ref: ref } }] : [404, { data: null }];
   }), await listen(process.env.SMS_STUB_PORT, (_req, body) => { if (!smsDown) texts.push(body); return [smsDown ? 500 : 200, { acknowledge: 'success' }]; })];
 });
@@ -51,18 +52,22 @@ test('online: nothing is booked before Chapa confirms, then the number comes by 
   assert.deepEqual([b.amount, b.status, b.appointmentId, b.patientId], [100, 'PENDING', undefined, undefined]);
   const patient = await patientBy(patientPhone);
   const mine = async () => (await appointments()).find(a => a.patientId === patient.patientId);
-  assert.equal((await mine()).status, 'Awaiting payment');
+  assert.equal(await mine(), undefined, 'reception sees no booking yet');
+  assert.equal((await bills()).some(i => i.patientId === patient.patientId), false, 'and no bill to collect');
+  assert.equal(started[b.txRef].return_url, `http://localhost:3000/?booking=${b.txRef}`, 'Chapa sends the patient back to the website');
   assert.equal(ok(await call('receptionist', 'GET', '/visits/queue')).some(v => v.patientId === patient.patientId), false, 'no visit yet');
   assert.equal(textsTo(patientPhone).length, 0, 'no SMS before the payment');
 
   // Saying "paid" is not enough.
   ok(await call(null, 'GET', `/public/chapa?trx_ref=${b.txRef}&status=success`));
-  assert.equal((await mine()).status, 'Awaiting payment');
+  assert.equal(await mine(), undefined);
   paid[b.txRef] = 1;
   await Promise.all([...Array(4)].map(() => call(null, 'GET', `/public/chapa?trx_ref=${b.txRef}&status=success`)));
   const done = await mine();
-  assert.deepEqual(await state(b.txRef), { status: 'PAID', appointmentId: done.appointmentId, texted: true });
-  assert.equal(done.status, 'Checked-In');
+  assert.deepEqual(await state(b.txRef), { status: 'PAID', amount: 100, appointmentId: done.appointmentId, date: day(0), timeSlot: '05:00 PM', texted: true });
+  assert.equal(done.status, 'Scheduled', 'on the triage list for today, but nobody has seen them yet');
+  assert.equal(ok(await checkIn(done)).status, 'WAITING_TRIAGE');
+  assert.equal((await mine()).status, 'Checked-In');
   assert.equal((await visit(done.visitId)).status, 'WAITING_TRIAGE');
   assert.equal(ok(await call('receptionist', 'GET', '/visits/queue')).filter(v => v.patientId === patient.patientId).length, 1, 'one visit, however often Chapa calls');
   const bill = (await bills()).find(i => i.visitId === done.visitId);
@@ -93,7 +98,7 @@ test('one paid booking does not confirm another that is not paid', async () => {
   ok(await online({ patientPhone }), 201);
   await pay(one.txRef);
   const { patientId } = await patientBy(patientPhone);
-  assert.deepEqual((await appointments()).filter(a => a.patientId === patientId).map(a => a.status).sort(), ['Awaiting payment', 'Scheduled']);
+  assert.deepEqual((await appointments()).filter(a => a.patientId === patientId).map(a => a.status).sort(), ['Scheduled']);
 });
 
 test('without Chapa there is no online booking, and nothing is left behind', async () => {
@@ -104,7 +109,7 @@ test('without Chapa there is no online booking, and nothing is left behind', asy
   assert.equal(refused.status, 503);
   assert.match(refused.data.message, /reception/);
   const { patientId } = await patientBy(patientPhone);
-  assert.deepEqual([(await appointments()).find(a => a.patientId === patientId).status, (await bills()).find(i => i.patientId === patientId).paymentStatus], ['Cancelled', 'CANCELLED']);
+  assert.deepEqual([(await appointments()).some(a => a.patientId === patientId), (await bills()).find(i => i.patientId === patientId).paymentStatus], [false, 'CANCELLED']);
 });
 
 test('a payment counts even when the SMS does not go out', async () => {
@@ -114,6 +119,75 @@ test('a payment counts even when the SMS does not go out', async () => {
   smsDown = false;
   assert.equal((await booking(b.txRef)).status, 'Scheduled');
   assert.equal((await state(b.txRef)).texted, false, 'the page does not claim that a text was sent');
+});
+
+test('a failed payment books nothing, and "Try again" pays the same booking once', async () => {
+  const patientPhone = phoneNumber(), again = ref => call(null, 'POST', `/public/payments/${ref}/again`);
+  const first = ok(await online({ patientPhone }), 201), { patientId } = await patientBy(patientPhone);
+  failed[first.txRef] = 1;
+  assert.deepEqual(await state(first.txRef), { status: 'PENDING', failed: true });
+  chapaDown = true;
+  assert.equal((await again(first.txRef)).status, 502, 'no second link while the first may still be paid');
+  chapaDown = false;
+  const second = ok(await again(first.txRef), 201);
+  assert.notEqual(second.txRef, first.txRef);
+  assert.equal(second.checkoutUrl, `https://checkout.example/${second.txRef}`);
+  assert.equal(started[second.txRef].return_url, `http://localhost:3000/?booking=${second.txRef}`);
+  assert.equal((await appointments()).some(a => a.patientId === patientId), false);
+  assert.equal((await state(first.txRef)).status, 'CANCELLED');
+  await pay(second.txRef);
+  assert.equal((await appointments()).filter(a => a.patientId === patientId).length, 1);
+  assert.deepEqual(ok(await again(second.txRef)), { txRef: second.txRef, status: 'PAID' }, 'a paid booking is never charged again');
+  assert.equal((await again('medcare-guess')).status, 404);
+
+  // Paid a moment before "Try again" was pressed.
+  const late = ok(await online(), 201);
+  paid[late.txRef] = 1;
+  assert.deepEqual(ok(await again(late.txRef)), { txRef: late.txRef, status: 'PAID' });
+});
+
+const deskBooking = async (date, timeSlot) => {
+  const p = await newVisit({ phone: phoneNumber() });
+  const b = ok(await call('receptionist', 'POST', '/appointments', { askFee: true, patientId: p.patientId, patientName: 'x', department: 'General Medicine', date, timeSlot, reason: 'Check' }), 201);
+  ok(await call('cashier', 'POST', `/billing/invoices/${b.invoice.invoiceId}/pay`, { paidAmount: 100, paymentMethod: 'Cash' }));
+  return b;
+};
+const noShow = (b, role = 'receptionist') => call(role, 'POST', `/appointments/${b.appointmentId}/no-show`);
+const statusOf = async b => [(await appointments()).find(a => a.appointmentId === b.appointmentId).status, b.visitId && (await visit(b.visitId)).status];
+const vitals = b => call('nurse', 'POST', '/vitals', { visitId: b.visitId, patientId: b.patientId, temperature: 37, bpSystolic: 120, bpDiastolic: 80, pulse: 80, spO2: 98 });
+
+test('a patient who did not come is taken off the list, and can still come later', async () => {
+  const soon = await deskBooking(day(1), '10:00 AM');
+  assert.equal((await noShow(soon)).status, 409, 'not before the appointment time');
+  const b = await deskBooking(day(-1), '10:00 AM');
+  assert.deepEqual(await statusOf(b), ['Scheduled', 'WAITING_TRIAGE']);
+  assert.equal((await noShow(b, 'nurse')).status, 403);
+  ok(await noShow(b));
+  assert.deepEqual(await statusOf(b), ['No-show', 'NO_SHOW'], 'kept, but off reception and triage');
+  assert.equal((await noShow(b)).status, 409);
+  assert.equal((await call('nurse', 'POST', `/visits/${b.visitId}/call`, { room: 'Room 1' })).status, 409, 'nobody calls them');
+  assert.equal(ok(await checkIn(b)).status, 'WAITING_TRIAGE', 'they came after all and do not pay again');
+  assert.deepEqual(await statusOf(b), ['Checked-In', 'WAITING_TRIAGE']);
+
+  const seen = await deskBooking(day(-1), '11:00 AM');
+  ok(await vitals(seen), 201);
+  assert.deepEqual(await statusOf(seen), ['Checked-In', 'WAITING_DOCTOR'], 'seen by the nurse means here');
+  assert.equal((await noShow(seen)).status, 409);
+});
+
+test('two days after its time a missed booking leaves the list by itself', { timeout: 90000 }, async () => {
+  const missed = await deskBooking(day(-3), '10:00 AM'), recent = await deskBooking(day(-1), '10:00 AM'), seen = await deskBooking(day(-3), '11:00 AM');
+  ok(await vitals(seen), 201);
+  const followUp = async (patientId, date) => ok(await call('receptionist', 'POST', '/appointments', { patientId, patientName: 'x', department: 'General Medicine', date, timeSlot: '09:00 AM', reason: 'Follow-up' }), 201);
+  // Only the first has no visit since that day.
+  const nobody = ok(await call('receptionist', 'POST', '/patients', { fullName: 'Never Came', age: 30, dob: '1996-01-01', gender: 'Male', phone: phoneNumber(), allergies: [], chronicConditions: [] }), 201);
+  const absent = await followUp(nobody.patientId, day(-3)), came = await followUp(missed.patientId, day(-3));
+  for (let i = 0; i < 75 && (await statusOf(missed))[0] === 'Scheduled'; i++) await new Promise(r => setTimeout(r, 1000));
+  await new Promise(r => setTimeout(r, 1500));
+  assert.deepEqual(await statusOf(missed), ['No-show', 'NO_SHOW']);
+  assert.deepEqual(await statusOf(recent), ['Scheduled', 'WAITING_TRIAGE'], 'one day is too early');
+  assert.deepEqual(await statusOf(seen), ['Checked-In', 'WAITING_DOCTOR']);
+  assert.deepEqual([(await statusOf(absent))[0], (await statusOf(came))[0]], ['No-show', 'Checked-In']);
 });
 
 test('the desk books, asks for the fee, and can still take cash', async () => {

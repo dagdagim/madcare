@@ -31,6 +31,8 @@ const STATUS: Record<string, [string, keyof typeof TONES]> = {
   PENDING: ['Pending', 'waiting'],
   DISPENSED: ['Dispensed', 'done'],
   CANCELLED: ['Cancelled', 'neutral'],
+  NO_SHOW: ['Did not come', 'neutral'],
+  'No-show': ['Did not come', 'neutral'],
   UNPAID: ['Unpaid', 'stop'],
   PARTIAL: ['Part paid', 'waiting'],
   PAID: ['Paid', 'done'],

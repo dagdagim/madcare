@@ -10,7 +10,7 @@ import { Token } from '../../components/Token';
 import { VisitSummary } from '../../components/VisitSummary';
 import { useSocket } from '../../context/SocketContext';
 import { readVitals } from '../../clinical/vitals';
-import { bloodGroupOf, known, waitedFor } from '../../clinical/pathway';
+import { bloodGroupOf, isClosed, known, waitedFor } from '../../clinical/pathway';
 import { errorText, notify } from '../../utils/notify';
 import { NoteTab } from './NoteTab';
 import { TestsTab } from './TestsTab';
@@ -145,7 +145,7 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
   const labOrders = chart.labOrders.filter(o => o.visitId === visitId);
   const radiologyOrders = chart.radiologyOrders.filter(o => o.visitId === visitId);
   const prescriptions = chart.prescriptions.filter(o => o.visitId === visitId);
-  const finished = visit.status === 'DISCHARGED';
+  const finished = isClosed(visit.status);
   const allergies = known(patient.allergies);
   const conditions = known(patient.chronicConditions);
   const always = known(patient.longTermMedicines);

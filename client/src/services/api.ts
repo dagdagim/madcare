@@ -160,8 +160,10 @@ export const chapaRefundedApi = (txRef: string) => api.post<IChapaPayment>(`/bil
 export const getAppointmentsApi = () => api.get<IAppointment[]>('/appointments');
 export const createAppointmentApi = (data: Partial<IAppointment> & { askFee?: boolean }) => api.post<IBookedWithFee>('/appointments', data);
 export const checkInApi = (appointmentId: string) => api.post<IVisit>(`/appointments/${appointmentId}/check-in`);
+export const missedAppointmentApi = (appointmentId: string) => api.post<IAppointment>(`/appointments/${appointmentId}/no-show`);
 export const createPublicAppointmentApi = (data: any) => api.post<IPublicBooking>('/public/appointments', data);
 export const publicPaymentApi = (txRef: string) => api.get<IPublicPayment>(`/public/payments/${txRef}`);
+export const retryPublicPaymentApi = (txRef: string) => api.post<{ txRef: string; status: string; checkoutUrl?: string }>(`/public/payments/${encodeURIComponent(txRef)}/again`);
 export const bookingStateApi = () => api.get<IBookingState>('/public/booking');
 
 // Appointment reminders

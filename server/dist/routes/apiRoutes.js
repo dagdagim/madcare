@@ -97,10 +97,12 @@ router.post('/billing/chapa/:txRef/cancel', auth_1.verifyToken, cashDesk, chapaC
 router.post('/billing/chapa/:txRef/refunded', auth_1.verifyToken, (0, auth_1.requireRole)(['cashier', 'accountant']), chapaControllers_1.chapaRefunded);
 router.all('/public/chapa', chapaControllers_1.chapaCalled);
 router.get('/public/payments/:txRef', chapaControllers_1.getPublicPayment);
+router.post('/public/payments/:txRef/again', chapaControllers_1.retryPublicPayment);
 // Appointments
 router.get('/appointments', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getAppointments);
 router.post('/appointments', auth_1.verifyToken, auth_1.staffOnly, bookingControllers_1.createAppointment);
 router.post('/appointments/:id/check-in', auth_1.verifyToken, cashDesk, bookingControllers_1.checkInAppointment);
+router.post('/appointments/:id/no-show', auth_1.verifyToken, cashDesk, bookingControllers_1.missedAppointment);
 router.get('/public/booking', bookingControllers_1.getPublicBooking);
 router.post('/public/appointments', bookingControllers_1.createPublicAppointment);
 // Appointment reminders by SMS

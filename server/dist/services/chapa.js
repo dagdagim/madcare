@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.closeChapaLink = exports.lookUp = exports.openCheckout = exports.ChapaError = exports.chapaStatus = void 0;
+exports.closeChapaLink = exports.lookUp = exports.openCheckout = exports.backToWebsite = exports.ChapaError = exports.chapaStatus = void 0;
 const repo_1 = require("../config/repo");
 const live_1 = require("../config/live");
 /**
@@ -48,12 +48,19 @@ const ask = async (method, path, body) => {
         throw new ChapaError('Chapa cannot answer now. Try again.');
     return { ok: response.ok, reply };
 };
+/** Where Chapa sends the patient after paying. Only the hospital's own website, whatever the request says. */
+const backToWebsite = (origin, txRef) => {
+    const site = (0, live_1.isLive)() ? process.env.WEBSITE_URL || 'https://madcare-1.onrender.com' : /^http:\/\/(localhost|127\.0\.0\.1):\d+$/.test(origin || '') ? origin : 'http://localhost:3000';
+    return `${site.replace(/\/$/, '')}/?booking=${encodeURIComponent(txRef)}`;
+};
+exports.backToWebsite = backToWebsite;
 /** Chapa learns the bill number and the amount. Names and services are health details, so they are not sent. */
 const openCheckout = async (payment) => {
     const server = process.env.SERVER_URL || process.env.RENDER_EXTERNAL_URL;
     const { ok, reply } = await ask('POST', '/transaction/initialize', {
         amount: String(payment.amount), currency: 'ETB', tx_ref: payment.txRef,
         ...(server ? { callback_url: `${server.replace(/\/$/, '')}/api/public/chapa` } : {}),
+        ...(payment.returnUrl ? { return_url: payment.returnUrl } : {}),
         customization: { title: 'Hospital bill', description: `Bill ${payment.invoiceId}` }
     });
     const link = reply?.data?.checkout_url;

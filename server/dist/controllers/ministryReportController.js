@@ -43,14 +43,14 @@ exports.getMinistryReport = (0, clinicalControllers_1.handler)(async (req, res) 
     const during = (0, repo_1.between)(start, end);
     const inPeriod = (d) => d && new Date(d) >= start && new Date(d) < end;
     const [visits, admissions, labs, scans] = await Promise.all([
-        repo_1.repos.visits.find({ registrationDate: during }), repo_1.repos.admissions.find(),
+        repo_1.repos.visits.find({ registrationDate: during, status: (0, repo_1.not)('NO_SHOW') }), repo_1.repos.admissions.find(),
         repo_1.repos.labOrders.find({ completedAt: during, orderStatus: 'COMPLETED' }), repo_1.repos.radiologyOrders.find({ completedAt: during, orderStatus: 'COMPLETED' })
     ]);
     // "IP" marks people sent straight to a ward. Everyone else came through the outpatient or emergency desk.
     const attended = visits.filter(v => v.queueToken !== 'IP');
     const ids = [...new Set([...attended, ...admissions].map(x => x.patientId))];
     const [patients, history, notes] = await Promise.all([
-        repo_1.repos.patients.find({ patientId: (0, repo_1.oneOf)(ids) }), repo_1.repos.visits.find({ patientId: (0, repo_1.oneOf)(ids) }), repo_1.repos.consultations.find({ visitId: (0, repo_1.oneOf)(attended.map(v => v.visitId)), status: 'SIGNED' })
+        repo_1.repos.patients.find({ patientId: (0, repo_1.oneOf)(ids) }), repo_1.repos.visits.find({ patientId: (0, repo_1.oneOf)(ids), status: (0, repo_1.not)('NO_SHOW') }), repo_1.repos.consultations.find({ visitId: (0, repo_1.oneOf)(attended.map(v => v.visitId)), status: 'SIGNED' })
     ]);
     const patientOf = new Map(patients.map(p => [p.patientId, p]));
     const firstVisit = new Map();

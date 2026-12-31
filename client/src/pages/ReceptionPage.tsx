@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, IdCard, Search, UserPlus } from 'lucide-react';
-import { checkInApi, createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi, savePatientDetailsApi } from '../services/api';
+import { checkInApi, missedAppointmentApi, createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi, savePatientDetailsApi } from '../services/api';
 import { SexPicker } from '../components/SexPicker';
 import { Appointment, Invoice, Patient, Visit } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
@@ -13,8 +13,8 @@ import { Loading } from '../components/Loading';
 import { ListDetail } from '../components/ListDetail';
 import { useSocket } from '../context/SocketContext';
 import { errorText, notify } from '../utils/notify';
-import { known } from '../clinical/pathway';
-import { feeOwed } from '../clinical/booking';
+import { isClosed, known } from '../clinical/pathway';
+import { appointmentTime, feeOwed } from '../clinical/booking';
 import { clock, hospitalDate, niceDate } from '../clinical/hospitalDay';
 
 const DEPARTMENTS = ['General Medicine', 'Pediatrics & Child Health', 'Obstetrics & Maternal Care', 'Orthopedics & Trauma', 'Radiology & Imaging'];
@@ -51,6 +51,10 @@ export const ReceptionPage: React.FC = () => {
   const [receipt, setReceipt] = useState<Invoice | null>(null);
   // The booking whose patient stands at the desk while the fee is being paid.
   const [arriving, setArriving] = useState<Appointment | null>(null);
+  const [missed, setMissed] = useState<Appointment | null>(null);
+  // "Remove" appears when the appointment time has passed, also on a page that stays open.
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 60000); return () => clearInterval(t); }, []);
   const [dialog, setDialog] = useState<'' | 'patient' | 'visit' | 'emergency'>('');
   const [form, setForm] = useState(NEW_PATIENT);
   const [emergency, setEmergency] = useState(EMERGENCY);
@@ -191,12 +195,18 @@ export const ReceptionPage: React.FC = () => {
   };
 
   const unpaid = invoices.filter(i => ['UNPAID', 'PARTIAL'].includes(i.paymentStatus));
-  const arrivals = appointments.filter(a => a.status === 'Scheduled').sort((a, b) => a.date.localeCompare(b.date));
+  const arrivals = appointments.filter(a => a.status === 'Scheduled').sort((a, b) => appointmentTime(a) - appointmentTime(b));
   const letIn = (a: Appointment) => run(async () => {
     const { data } = await checkInApi(a.appointmentId);
     notify.success(`${a.patientName} is on the triage list. Token ${data.queueToken}.`, data.queueToken);
     await loadDesk();
   }, 'The patient was not checked in.');
+  const removeMissed = (a: Appointment) => run(async () => {
+    await missedAppointmentApi(a.appointmentId);
+    setMissed(null);
+    notify.success(`${a.patientName} is off the list. The booking is kept as "Did not come".`);
+    await loadDesk();
+  }, 'The booking was not removed.');
   const checkIn = (a: Appointment) => {
     const bill = feeOwed(a, invoices);
     if (bill) { setArriving(a.visitId ? a : null); return setPaying(bill); }
@@ -210,7 +220,7 @@ export const ReceptionPage: React.FC = () => {
   const bq = billQuery.trim().toLowerCase();
   const bills = (showPaid ? invoices : unpaid).filter(i => !bq || `${i.patientName} ${i.patientId} ${i.invoiceId}`.toLowerCase().includes(bq));
   const fileBills = unpaid.filter(i => i.patientId === openId);
-  const current = file?.visits.find(v => v.status !== 'DISCHARGED');
+  const current = file?.visits.find(v => !isClosed(v.status));
   const set = (changes: Partial<typeof NEW_PATIENT>) => { setForm({ ...form, ...changes }); if ('phone' in changes) setDuplicate(null); };
 
   const billRow = (i: Invoice) => (
@@ -271,12 +281,13 @@ export const ReceptionPage: React.FC = () => {
       )}
 
       {tab === 'arrivals' && (
-        <section className="card px-4 md:px-5"><ul className="divide-y divide-border-gray">
+        <section className="card px-4 md:px-5">{arrivals.length > 0 && <p className="hint pt-3">Anyone who does not come is taken off this list automatically two days after the appointment.</p>}<ul className="divide-y divide-border-gray">
           {arrivals.map(a => <li key={a.appointmentId} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
             <span className="flex-1 basis-60"><strong>{a.patientName}</strong><span className="block text-muted-navy">{a.reason}, {a.doctorName}</span></span>
             <span className={a.date === localToday() ? 'font-bold text-brand-700' : ''}>{a.date === localToday() ? 'Today' : niceDate(a.date)}, {a.timeSlot}</span>
             {a.visitId && !feeOwed(a, invoices) && <StatusBadge status="PAID" />}
-            <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => checkIn(a)}>Check in</button></li>)}
+            <span className="flex gap-2">{appointmentTime(a) < now && <button className="btn btn-sm btn-quiet" disabled={busy} aria-label={`Remove ${a.patientName}`} onClick={() => setMissed(a)}>Remove</button>}
+              <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => checkIn(a)}>Check in</button></span></li>)}
           {!arrivals.length && <li className="py-10 text-center text-sm text-muted-navy">No booked appointments are waiting.</li>}
         </ul></section>
       )}
@@ -344,6 +355,12 @@ export const ReceptionPage: React.FC = () => {
             <label className="block"><span className="label">Department</span><select className="field" value={visitForm.department} onChange={e => setVisitForm({ ...visitForm, department: e.target.value })}>{DEPARTMENTS.map(d => <option key={d}>{d}</option>)}</select></label>
             <label className="block"><span className="label">Reason for the visit</span><textarea required rows={2} className="field" value={visitForm.reason} onChange={e => setVisitForm({ ...visitForm, reason: e.target.value })} /></label>
           </form>
+        </Modal>
+      )}
+      {missed && (
+        <Modal title="Did the patient not come?" onClose={() => setMissed(null)} footer={<><button className="btn btn-quiet" onClick={() => setMissed(null)}>Keep on the list</button><button className="btn btn-primary" disabled={busy} aria-busy={busy} onClick={() => removeMissed(missed)}>Remove from the list</button></>}>
+          <p className="text-sm"><strong>{missed.patientName}</strong>, {niceDate(missed.date)}, {missed.timeSlot}</p>
+          <p className="text-sm mt-2">The booking is marked “Did not come” and leaves reception and triage. Nothing is deleted. If they come later, check them in under Appointments.</p>
         </Modal>
       )}
       {giving && <PatientNumberDialog patient={giving.patient} onClose={() => { if (giving.bill) setPaying(giving.bill); setGiving(null); }} />}

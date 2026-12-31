@@ -2,9 +2,10 @@ import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { addDays, localDate } from '../config/hospitalTime';
 import { emitEvent } from '../sockets/socketHandler';
-import { append, contains, createNumbered, plus, repos } from '../config/repo';
+import { append, contains, createNumbered, noneOf, not, plus, repos } from '../config/repo';
 import { isDatabaseUp, isDemo } from '../db/client';
 import { HttpError } from '../config/httpError';
+import { AWAITING_PAYMENT, cameToBooking } from '../services/registration';
 import { saveDetails, SEXES } from '../services/patientDetails';
 
 // Helper to log audit
@@ -147,6 +148,7 @@ export const recordVitals = async (req: AuthRequest, res: Response) => {
     const vitals = await repos.vitals.updateOne({ visitId }, reading) || await repos.vitals.create(reading);
 
     await repos.visits.updateOne({ visitId }, { status: 'WAITING_DOCTOR', skippedAt: null, ...(triageLevel ? { triageLevel } : {}) });
+    await cameToBooking(visitId);
     emitEvent('queue-update', { visitId, status: 'WAITING_DOCTOR', message: `Vitals recorded for ${visitId}` });
     await recordAudit(req, 'RECORD_VITALS', `Recorded vital signs and blood group (${bloodGroup || 'N/A'}) for visit ${visitId}`, patientId);
     return res.status(201).json(vitals);
@@ -310,9 +312,13 @@ export const createInvoice = async (req: AuthRequest, res: Response) => {
   }
 };
 
+const NOT_BOOKED = [AWAITING_PAYMENT, 'Cancelled'];
+/** The fee of an online booking that waits for Chapa. The desk must not collect it. */
+const isUnfinishedBooking = (i: any) => i.paymentStatus === 'UNPAID' && !!i.orderId?.startsWith('APT-');
+
 export const getInvoices = async (req: AuthRequest, res: Response) => {
   try {
-    return res.json(await repos.invoices.find({}, { by: 'createdAt' }));
+    return res.json((await repos.invoices.find({}, { by: 'createdAt' })).filter(i => !isUnfinishedBooking(i)));
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
   }
@@ -323,7 +329,8 @@ export const getInvoices = async (req: AuthRequest, res: Response) => {
 // ========================================================
 export const getAppointments = async (req: AuthRequest, res: Response) => {
   try {
-    const list = await repos.appointments.find();
+    // An online booking that is not paid is not an appointment, so nobody at the hospital sees it.
+    const list = await repos.appointments.find({ status: noneOf(NOT_BOOKED) });
     return res.json(list.sort((a, b) => `${a.date}`.localeCompare(`${b.date}`)));
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
@@ -336,7 +343,7 @@ export const getAppointments = async (req: AuthRequest, res: Response) => {
 export const getAdminStats = async (req: AuthRequest, res: Response) => {
   try {
     const [visits, invoices, labOrders, appointments, medicines] = await Promise.all([
-      repos.visits.find(), repos.invoices.find(), repos.labOrders.find(), repos.appointments.find(), repos.medicines.find()
+      repos.visits.find({ status: not('NO_SHOW') }), repos.invoices.find(), repos.labOrders.find(), repos.appointments.find({ status: noneOf(NOT_BOOKED) }), repos.medicines.find()
     ]);
     const doctorsCount = await repos.users.count({ role: 'doctor', closedAt: null });
 
@@ -357,7 +364,7 @@ export const getAdminStats = async (req: AuthRequest, res: Response) => {
     return res.json({
       totalPatientsToday: visits.filter(v => isToday(v.registrationDate)).length,
       todayRevenue: invoices.filter(i => isToday(i.paidAt)).reduce((sum, i) => sum + (i.paidAmount || 0), 0),
-      pendingPaymentsCount: invoices.filter(i => ['UNPAID', 'PARTIAL'].includes(i.paymentStatus)).length,
+      pendingPaymentsCount: invoices.filter(i => ['UNPAID', 'PARTIAL'].includes(i.paymentStatus) && !isUnfinishedBooking(i)).length,
       databaseConnected: !isDemo() && await isDatabaseUp(),
       doctorsCount,
       labTestsToday: labOrders.filter(o => isToday(o.createdAt)).length,

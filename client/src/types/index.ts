@@ -334,7 +334,7 @@ export type Appointment = IAppointment;
 export interface IBookedWithFee extends IAppointment { invoice?: IInvoice; payment?: IChapaPayment | null; problem?: string; test?: boolean }
 /** An online booking before its fee is paid. The appointment number comes with the payment. */
 export interface IPublicBooking { txRef: string; checkoutUrl: string; amount: number; status: IChapaPayment['status']; test: boolean; minutesToPay: number }
-export interface IPublicPayment { status: IChapaPayment['status']; appointmentId?: string; texted?: boolean }
+export interface IPublicPayment { status: IChapaPayment['status']; failed?: boolean; amount?: number; appointmentId?: string; date?: string; timeSlot?: string; texted?: boolean }
 export interface IBookingState { open: boolean; test: boolean; fee: number; minutesToPay: number }
 
 export interface IAdmission {

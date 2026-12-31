@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarPlus, MessageSquareText } from 'lucide-react';
-import { createAppointmentApi, getAppointmentsApi, getInvoicesApi, getPatientsApi } from '../services/api';
+import { checkInApi, createAppointmentApi, getAppointmentsApi, getInvoicesApi, getPatientsApi } from '../services/api';
 import { Appointment, IBookedWithFee, Invoice, Patient } from '../types';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
@@ -71,7 +71,7 @@ export const AppointmentsPage: React.FC = () => {
     return () => { stale = true; clearTimeout(t); };
   }, [patientQuery]);
 
-  const taken = appointments.filter(a => a.date === form.date && a.doctorName === form.doctorName && form.doctorName && a.status !== 'Cancelled').map(a => a.timeSlot);
+  const taken = appointments.filter(a => a.date === form.date && a.doctorName === form.doctorName && form.doctorName && !['Cancelled', 'No-show'].includes(a.status)).map(a => a.timeSlot);
   const book = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!patient) return notify.error('Choose a patient first.');
@@ -86,6 +86,19 @@ export const AppointmentsPage: React.FC = () => {
       await load();
     } catch (err) {
       notify.error(errorText(err, 'The appointment was not booked.'));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const cameAfterAll = async (a: Appointment) => {
+    setBusy(true);
+    try {
+      const { data } = await checkInApi(a.appointmentId);
+      notify.success(`${a.patientName} is on the triage list. Token ${data.queueToken}.`, data.queueToken);
+      await load();
+    } catch (err) {
+      notify.error(errorText(err, 'The patient was not checked in.'));
     } finally {
       setBusy(false);
     }
@@ -108,13 +121,14 @@ export const AppointmentsPage: React.FC = () => {
       {days.map(d => (
         <section key={d} className="card px-4 md:px-5 pt-4">
           <h2 className="font-bold">{d === today() ? 'Today' : niceDate(d)}</h2>
-          <ul className="divide-y divide-border-gray">{shown.filter(a => a.date === d).map(a => { const owed = a.status === 'Scheduled' && bill(a); return (
+          <ul className="divide-y divide-border-gray">{shown.filter(a => a.date === d).map(a => { const owed = ['Scheduled', 'No-show'].includes(a.status) && bill(a); return (
             <li key={a.appointmentId} className="py-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
               <strong className="w-20 tabular">{a.timeSlot}</strong>
               <span className="flex-1 basis-56"><strong>{a.patientName}</strong><span className="block text-muted-navy">{a.reason}</span></span>
               <span className="basis-48 text-muted-navy">{a.doctorName}<span className="block hint">{a.department}</span></span>
               <StatusBadge status={a.status} />
               {owed && <button className="btn btn-sm btn-primary" onClick={() => setPaying(owed)}>Take {balanceOf(owed)} ETB</button>}
+              {takesMoney && !owed && a.status === 'No-show' && a.visitId && <button className="btn btn-sm btn-quiet" disabled={busy} aria-label={`Check in ${a.patientName}`} onClick={() => cameAfterAll(a)}>Check in</button>}
             </li>); })}</ul>
         </section>
       ))}

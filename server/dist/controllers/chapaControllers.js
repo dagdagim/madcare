@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.startChapaChecks = exports.chapaCalled = exports.chapaRefunded = exports.getPublicPayment = exports.cancelChapa = exports.getChapaPayment = exports.openPayment = exports.startChapa = exports.getChapa = void 0;
+exports.startChapaChecks = exports.chapaCalled = exports.chapaRefunded = exports.retryPublicPayment = exports.getPublicPayment = exports.cancelChapa = exports.getChapaPayment = exports.openPayment = exports.startChapa = exports.getChapa = void 0;
 const crypto_1 = require("crypto");
 const drizzle_orm_1 = require("drizzle-orm");
 const repo_1 = require("../config/repo");
@@ -8,6 +8,7 @@ const client_1 = require("../db/client");
 const schema_1 = require("../db/schema");
 const chapa_1 = require("../services/chapa");
 const bookingText_1 = require("../services/bookingText");
+const registration_1 = require("../services/registration");
 const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
 const apiControllers_1 = require("./apiControllers");
@@ -109,8 +110,8 @@ exports.startChapa = (0, clinicalControllers_1.handler)(async (req, res) => {
         throw new clinicalControllers_1.HttpError(400, `The amount is more than the ${balance} ETB still owed.`);
     return res.status(201).json(await shown({ payment: await (0, exports.openPayment)(req, bill, amount, req.user.name) }));
 });
-/** Makes the link for a bill that has no open one. */
-const openPayment = async (req, bill, amount, startedBy) => {
+/** Makes the link for a bill that has no open one. An online patient is sent back to the website after paying. */
+const openPayment = async (req, bill, amount, startedBy, online = false) => {
     const { invoiceId } = bill;
     const txRef = `medcare-${(0, crypto_1.randomUUID)()}`;
     try {
@@ -120,7 +121,7 @@ const openPayment = async (req, bill, amount, startedBy) => {
         throw err?.code === 'DUPLICATE' ? new clinicalControllers_1.HttpError(409, 'The payment is being prepared.') : err;
     }
     try {
-        const payment = await repo_1.repos.chapaPayments.updateOne({ txRef }, { checkoutUrl: await (0, chapa_1.openCheckout)({ txRef, invoiceId, amount }) });
+        const payment = await repo_1.repos.chapaPayments.updateOne({ txRef }, { checkoutUrl: await (0, chapa_1.openCheckout)({ txRef, invoiceId, amount, returnUrl: online ? (0, chapa_1.backToWebsite)(req.get('origin'), txRef) : undefined }) });
         await (0, apiControllers_1.recordAudit)(req, 'START_CHAPA', `Asked for ${amount} ETB with Chapa for ${invoiceId}`, bill.patientId);
         return payment;
     }
@@ -144,16 +145,41 @@ exports.cancelChapa = (0, clinicalControllers_1.handler)(async (req, res) => {
 /** The booking page of a patient who is not signed in. The reference cannot be guessed. The patient ID goes only to the phone in the patient's file. */
 exports.getPublicPayment = (0, clinicalControllers_1.handler)(async (req, res) => {
     let payment = await (0, clinicalControllers_1.findBy)(repo_1.repos.chapaPayments, 'txRef', req.params.txRef, 'Payment');
+    let failed = false;
     if (payment.status === 'PENDING' && !(payment.checkedAt > ago(3000))) {
         // While Chapa does not answer, the page keeps waiting.
-        payment = await checkPayment(payment.txRef).then(r => r.payment, () => payment);
+        const now = await checkPayment(payment.txRef).catch(() => ({ payment, lastTryFailed: false }));
+        payment = now.payment;
+        failed = !!now.lastTryFailed;
     }
     if (payment.status !== 'PAID')
-        return res.json({ status: payment.status });
+        return res.json({ status: payment.status, failed });
     const bill = await repo_1.repos.invoices.findOne({ invoiceId: payment.invoiceId });
     const appointment = bill.orderId ? await repo_1.repos.appointments.findOne({ appointmentId: bill.orderId }) : null;
     const texted = appointment && await repo_1.repos.smsMessages.findOne({ appointmentId: appointment.appointmentId, purpose: bookingText_1.BOOKING_PAID, status: 'SENT' });
-    return res.json({ status: payment.status, appointmentId: appointment?.appointmentId, texted: !!texted });
+    return res.json({ status: payment.status, amount: payment.amount, appointmentId: appointment?.appointmentId, date: appointment?.date, timeSlot: appointment?.timeSlot, texted: !!texted });
+});
+/** "Try again" on the booking page: a new link for the same booking. The old one is closed first, so nobody pays twice. */
+exports.retryPublicPayment = (0, clinicalControllers_1.handler)(async (req, res) => {
+    const { txRef, invoiceId } = await (0, clinicalControllers_1.findBy)(repo_1.repos.chapaPayments, 'txRef', req.params.txRef, 'Payment');
+    const { payment: now } = await viaChapa(checkPayment(txRef));
+    if (!['PENDING', 'CANCELLED'].includes(now.status))
+        return res.json({ txRef, status: now.status });
+    // The page may hold an older link of this booking. The one that is open now is what counts.
+    const open = await repo_1.repos.chapaPayments.findOne({ invoiceId, status: 'PENDING' });
+    const closed = await (0, chapa_1.closeChapaLink)(invoiceId);
+    if (closed === 'PAID')
+        return res.json({ txRef: open.txRef, status: (await viaChapa(checkPayment(open.txRef))).payment.status });
+    if (closed === 'UNKNOWN')
+        throw new clinicalControllers_1.HttpError(502, 'Chapa did not answer. Try again.');
+    // Asked again here: the booking may have been paid or dropped in the meantime. The hour to pay starts again.
+    const { orderId } = await repo_1.repos.invoices.findOne({ invoiceId });
+    const waits = !!orderId && await repo_1.repos.appointments.updateOne({ appointmentId: orderId, status: registration_1.AWAITING_PAYMENT }, { createdAt: new Date() });
+    const bill = await repo_1.repos.invoices.findOne({ invoiceId, paymentStatus: 'UNPAID' });
+    if (!waits || !bill)
+        throw new clinicalControllers_1.HttpError(409, 'This booking was dropped, because it was not paid in time. Book again.');
+    const payment = await (0, exports.openPayment)(req, bill, money(bill.patientAmount - bill.paidAmount), 'Online booking', true);
+    return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status });
 });
 /** Records that a person gave the money back. The refund itself is made in the Chapa dashboard or in cash. */
 exports.chapaRefunded = (0, clinicalControllers_1.handler)(async (req, res) => {

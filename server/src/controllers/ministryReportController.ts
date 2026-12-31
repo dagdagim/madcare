@@ -1,4 +1,4 @@
-import { between, oneOf, repos } from '../config/repo';
+import { between, not, oneOf, repos } from '../config/repo';
 import { addDays, at, DAY, isDate } from '../config/hospitalTime';
 import { OUTCOMES } from './wardControllers';
 import { handler, HttpError } from './clinicalControllers';
@@ -42,14 +42,14 @@ export const getMinistryReport = handler(async (req, res) => {
   const inPeriod = (d: any) => d && new Date(d) >= start && new Date(d) < end;
 
   const [visits, admissions, labs, scans] = await Promise.all([
-    repos.visits.find({ registrationDate: during }), repos.admissions.find(),
+    repos.visits.find({ registrationDate: during, status: not('NO_SHOW') }), repos.admissions.find(),
     repos.labOrders.find({ completedAt: during, orderStatus: 'COMPLETED' }), repos.radiologyOrders.find({ completedAt: during, orderStatus: 'COMPLETED' })
   ]);
   // "IP" marks people sent straight to a ward. Everyone else came through the outpatient or emergency desk.
   const attended = visits.filter(v => v.queueToken !== 'IP');
   const ids = [...new Set([...attended, ...admissions].map(x => x.patientId))];
   const [patients, history, notes] = await Promise.all([
-    repos.patients.find({ patientId: oneOf(ids) }), repos.visits.find({ patientId: oneOf(ids) }), repos.consultations.find({ visitId: oneOf(attended.map(v => v.visitId)), status: 'SIGNED' })
+    repos.patients.find({ patientId: oneOf(ids) }), repos.visits.find({ patientId: oneOf(ids), status: not('NO_SHOW') }), repos.consultations.find({ visitId: oneOf(attended.map(v => v.visitId)), status: 'SIGNED' })
   ]);
   const patientOf = new Map(patients.map(p => [p.patientId, p]));
   const firstVisit = new Map<string, number>();
