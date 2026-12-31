@@ -264,6 +264,10 @@ test('a returning patient without a paid card pays the fee, found by number or b
   assert.equal((await booking(b.txRef)).patientId, p.patientId);
   assert.equal(ok(await file(p.patientId)).card.until, cardEnd(day(0)), 'the new payment starts two new months');
 
+  // Only the last digits, as they are typed after the ready MC-2026.
+  const short = await register(), byDigits = await askCode(`MC-${Number(short.patientId.slice(-6))}`);
+  assert.deepEqual(ok(await confirm(byDigits.ticket, await codeFor(short.phone))).patients.map(x => x.patientId), [short.patientId]);
+
   const named = await register();
   const byName = await askCode(`  ${named.fullName.toUpperCase()} `);
   assert.equal(ok(await confirm(byName.ticket, await codeFor(named.phone))).patients[0].patientId, named.patientId);
@@ -304,7 +308,7 @@ test('without a code reception sees the older file and decides', async () => {
   assert.deepEqual([moved.patientId, moved.patientName, moved.possiblePatientId, (await visit(a.visitId)).patientId], [p.patientId, p.fullName, undefined, p.patientId]);
   assert.equal((await bills()).find(i => i.visitId === a.visitId).patientId, p.patientId);
   assert.equal(ok(await file(a.patientId)).patient.patientId, p.patientId, 'the number of the empty file leads to the older one');
-  assert.equal(ok(await call('receptionist', 'GET', `/patients?query=${a.patientId}`)).length, 0, 'and it is off the lists');
+  assert.deepEqual(ok(await call('receptionist', 'GET', `/patients?query=${a.patientId}`)).map(x => x.patientId), [p.patientId], 'searching it finds the older file, and the empty one is off the lists');
   assert.notEqual((await register()).patientId, a.patientId, 'nobody else ever gets that number');
   assert.deepEqual(ok(await file(p.patientId)).patient.allergies, ['Penicillin'], 'the old file is unchanged');
   assert.equal((await decide(a, true)).status, 409);

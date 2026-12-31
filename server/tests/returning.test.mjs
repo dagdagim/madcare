@@ -216,3 +216,23 @@ test('a count is refused when the stock moved while it was made', async () => {
   const now = await Promise.all([fix(0, 5), fix(0, 6)]);
   assert.deepEqual(now.map(r => r.status).sort(), [200, 409], 'only one of two counts at the same time is saved');
 });
+
+test('a patient number can be typed as its last digits, and opens exactly that file', async () => {
+  const { createRequire } = await import('node:module');
+  const { readPatientNumber } = createRequire(import.meta.url)('../dist/services/patientNumber.js');
+  for (const typed of ['246', '000246', ' MC-246 ', 'mc246', 'MC 000246']) assert.deepEqual(readPatientNumber(typed), { digits: '000246' }, typed);
+  for (const typed of ['MC-2026-000246', 'mc 2026 246', 'MC2026000246', '2026-246']) assert.deepEqual(readPatientNumber(typed), { year: '2026', digits: '000246' }, typed);
+  for (const typed of ['0911223344', '0911 223344', '+251911223344', '911223344', '9112233', 'Abebe 246', 'MC-', '', null, 246]) assert.equal(readPatientNumber(typed), null, String(typed));
+
+  const { patientId } = await newVisit();
+  const digits = String(Number(patientId.slice(-6))), find = async q => ok(await call('receptionist', 'GET', `/patients?query=${encodeURIComponent(q)}`)).map(p => p.patientId);
+  // A phone that holds the same digits comes after the file with that number.
+  const other = ok(await call('receptionist', 'POST', '/patients', { fullName: 'Same Digits', dob: '1990-01-01', age: 36, gender: 'Male', phone: `+2519${digits.padStart(8, '0')}`, allergies: [], chronicConditions: [] }), 201);
+  const bare = await find(digits);
+  assert.equal(bare[0], patientId);
+  assert.ok(bare.includes(other.patientId));
+  assert.equal(bare.length, new Set(bare).size, 'nobody is listed twice');
+  for (const typed of [`MC-${digits}`, `mc-${patientId.slice(3, 7)}-${digits}`, patientId]) assert.deepEqual(await find(typed), [patientId], typed);
+  assert.deepEqual(await find('MC-999999'), []);
+  assert.ok((await find('Same Digits')).includes(other.patientId), 'names are searched as before');
+});

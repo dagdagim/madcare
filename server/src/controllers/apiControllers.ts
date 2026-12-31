@@ -7,6 +7,7 @@ import { isDatabaseUp, isDemo } from '../db/client';
 import { HttpError } from '../config/httpError';
 import { AWAITING_PAYMENT, cameToBooking } from '../services/registration';
 import { cardOf } from '../services/card';
+import { patientsByNumber } from '../services/patientNumber';
 import { saveDetails, SEXES } from '../services/patientDetails';
 
 // Helper to log audit
@@ -37,7 +38,9 @@ export const searchPatients = async (req: AuthRequest, res: Response) => {
     if (!q) return res.json(await repos.patients.find({ mergedInto: null }, { by: 'registrationDate', limit: 20 }));
     const like = contains(q);
     const any = ['patientId', 'fullName', 'phone', 'nationalId', 'email'].map(field => ({ [field]: like }));
-    return res.json(await repos.patients.find({ any, mergedInto: null }, { by: 'registrationDate', limit: 50 }));
+    // A patient number, also only its last digits, puts exactly that file first.
+    const [numbered, others] = await Promise.all([patientsByNumber(q), repos.patients.find({ any, mergedInto: null }, { by: 'registrationDate', limit: 50 })]);
+    return res.json([...numbered, ...others.filter(p => !numbered.some(n => n.patientId === p.patientId))]);
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
   }

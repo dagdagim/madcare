@@ -182,7 +182,7 @@ export const BookingDialog: React.FC<{ start: BookingStart; onClose: () => void 
         </fieldset>
         {!file && <fieldset className="grid sm:grid-cols-2 gap-4"><legend className="font-bold mb-3">The patient</legend>
           {before === 'yes' && <><p className="sm:col-span-2 rounded-xl bg-soft-gray p-3.5 text-sm">Without a code we cannot open your file here, so the {fee} ETB fee is asked. Reception finds your file when you come.</p>
-            <label className="sm:col-span-2"><span className="label">Phone or patient number in your old file</span><input className="field !py-2.5" placeholder="09… or MC-2026-…" value={who} onChange={e => setWho(e.target.value)} /></label></>}
+            <label className="sm:col-span-2"><span className="label">Phone or patient number in your old file</span><input className="field !py-2.5" placeholder="09… or the last digits, like 246" value={who} onChange={e => setWho(e.target.value)} /></label></>}
           <label><span className="label">Full name</span><input required autoComplete="name" className="field !py-2.5" value={form.patientName} onChange={e => set({ patientName: e.target.value })} /></label>
           <label><span className="label">Phone</span><input required type="tel" autoComplete="tel" placeholder="+251 9…" className="field !py-2.5" value={form.patientPhone} onChange={e => set({ patientPhone: e.target.value })} /></label>
           <div className="grid grid-cols-2 gap-4"><label><span className="label">Sex</span><select required className="field !py-2.5" value={form.gender} onChange={e => set({ gender: e.target.value })}><option value="">Choose…</option><option>Female</option><option>Male</option><option>Other</option></select></label>

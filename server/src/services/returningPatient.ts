@@ -1,6 +1,7 @@
 import { randomInt, randomUUID } from 'crypto';
 import { atLeast, contains, endsWithDigits, not, repos } from '../config/repo';
 import { DAY } from '../config/hospitalTime';
+import { patientsByNumber, readPatientNumber } from './patientNumber';
 import { mobileNumber, sendSms, smsStatus } from './sms';
 
 /**
@@ -26,12 +27,8 @@ export const patientsByPhone = async (phone: string): Promise<any[]> => {
 /** By patient number, phone or full name. */
 export const findPatients = async (who: unknown): Promise<any[]> => {
   const text = typeof who === 'string' ? who.trim().slice(0, 100) : '';
-  const number = text.match(/^MC[\s-]*(\d{4})[\s-]*(\d{1,6})$/i);
-  if (number) {
-    const file = await repos.patients.findOne({ patientId: `MC-${number[1]}-${number[2].padStart(6, '0')}` });
-    const patient = file?.mergedInto ? await repos.patients.findOne({ patientId: file.mergedInto }) : file;
-    return patient ? [patient] : [];
-  }
+  // One number means one file, so this year's comes before an older one with the same last digits.
+  if (readPatientNumber(text)) return (await patientsByNumber(text)).slice(0, 1);
   if (mobileNumber(text)) return patientsByPhone(text);
   const [first] = text.split(/\s+/);
   return first.length < 2 ? [] : (await repos.patients.find({ mergedInto: null, fullName: contains(first) })).filter(p => sameName(p.fullName, text));

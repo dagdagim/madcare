@@ -8,6 +8,7 @@ const client_1 = require("../db/client");
 const httpError_1 = require("../config/httpError");
 const registration_1 = require("../services/registration");
 const card_1 = require("../services/card");
+const patientNumber_1 = require("../services/patientNumber");
 const patientDetails_1 = require("../services/patientDetails");
 // Helper to log audit
 const recordAudit = async (req, action, details, patientId) => {
@@ -39,7 +40,9 @@ const searchPatients = async (req, res) => {
             return res.json(await repo_1.repos.patients.find({ mergedInto: null }, { by: 'registrationDate', limit: 20 }));
         const like = (0, repo_1.contains)(q);
         const any = ['patientId', 'fullName', 'phone', 'nationalId', 'email'].map(field => ({ [field]: like }));
-        return res.json(await repo_1.repos.patients.find({ any, mergedInto: null }, { by: 'registrationDate', limit: 50 }));
+        // A patient number, also only its last digits, puts exactly that file first.
+        const [numbered, others] = await Promise.all([(0, patientNumber_1.patientsByNumber)(q), repo_1.repos.patients.find({ any, mergedInto: null }, { by: 'registrationDate', limit: 50 })]);
+        return res.json([...numbered, ...others.filter(p => !numbered.some(n => n.patientId === p.patientId))]);
     }
     catch (error) {
         return res.status(500).json({ message: error.message });

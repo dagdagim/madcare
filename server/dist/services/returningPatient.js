@@ -4,6 +4,7 @@ exports.confirmedPatient = exports.confirmCode = exports.askForCode = exports.ma
 const crypto_1 = require("crypto");
 const repo_1 = require("../config/repo");
 const hospitalTime_1 = require("../config/hospitalTime");
+const patientNumber_1 = require("./patientNumber");
 const sms_1 = require("./sms");
 /**
  * Someone who books at home says they were here before. A code goes to the phone in their file, and only the right code opens it.
@@ -28,12 +29,9 @@ exports.patientsByPhone = patientsByPhone;
 /** By patient number, phone or full name. */
 const findPatients = async (who) => {
     const text = typeof who === 'string' ? who.trim().slice(0, 100) : '';
-    const number = text.match(/^MC[\s-]*(\d{4})[\s-]*(\d{1,6})$/i);
-    if (number) {
-        const file = await repo_1.repos.patients.findOne({ patientId: `MC-${number[1]}-${number[2].padStart(6, '0')}` });
-        const patient = file?.mergedInto ? await repo_1.repos.patients.findOne({ patientId: file.mergedInto }) : file;
-        return patient ? [patient] : [];
-    }
+    // One number means one file, so this year's comes before an older one with the same last digits.
+    if ((0, patientNumber_1.readPatientNumber)(text))
+        return (await (0, patientNumber_1.patientsByNumber)(text)).slice(0, 1);
     if ((0, sms_1.mobileNumber)(text))
         return (0, exports.patientsByPhone)(text);
     const [first] = text.split(/\s+/);

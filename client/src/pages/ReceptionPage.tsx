@@ -6,6 +6,7 @@ import { SexPicker } from '../components/SexPicker';
 import { Appointment, ICard, Invoice, Patient, Visit } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
 import { SamePersonDialog } from '../components/SamePersonDialog';
+import { PatientNumberInput } from '../components/PatientNumberInput';
 import { PatientNumberDialog } from '../components/PatientNumberDialog';
 import { balanceOf, PaymentDialog, Receipt } from '../components/PaymentDialog';
 import { Modal } from '../components/Modal';
@@ -39,6 +40,8 @@ export const ReceptionPage: React.FC = () => {
   const searched = params.get('search') || '';
   const [tab, setTab] = useState<'patients' | 'arrivals' | 'bills'>('patients');
   const [query, setQuery] = useState(searched);
+  const [number, setNumber] = useState('');
+  const [numberKey, setNumberKey] = useState(0);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [searching, setSearching] = useState(true);
   const [file, setFile] = useState<{ patient: Patient; visits: Visit[]; card: ICard | null } | null>(null);
@@ -268,10 +271,16 @@ export const ReceptionPage: React.FC = () => {
       {tab === 'patients' && (
         <ListDetail record={openId} list={
           <section className="card overflow-hidden">
-            <form className="p-3 border-b border-border-gray flex gap-2" onSubmit={e => { e.preventDefault(); search(query); }}>
-              <input className="field" aria-label="Search patients" placeholder="Name, phone or card number" value={query} onChange={e => setQuery(e.target.value)} />
-              <button className="btn btn-quiet !px-3" aria-label="Search"><Search className="w-4 h-4" /></button>
-            </form>
+            <div className="p-3 border-b border-border-gray space-y-2">
+              <form className="flex gap-2" onSubmit={e => { e.preventDefault(); setQuery(''); search(number); }}>
+                <PatientNumberInput key={numberKey} onChange={setNumber} />
+                <button className="btn btn-quiet !px-3" aria-label="Open patient number"><Search className="w-4 h-4" /></button>
+              </form>
+              <form className="flex gap-2" onSubmit={e => { e.preventDefault(); setNumber(''); setNumberKey(k => k + 1); search(query); }}>
+                <input className="field" aria-label="Search patients" placeholder="Name or phone" value={query} onChange={e => setQuery(e.target.value)} />
+                <button className="btn btn-quiet !px-3" aria-label="Search"><Search className="w-4 h-4" /></button>
+              </form>
+            </div>
             <ul className="divide-y divide-border-gray max-h-[60vh] lg:max-h-[calc(100vh-17rem)] overflow-y-auto">
               {patients.map(p => <li key={p.patientId}><button onClick={() => openFile(p.patientId)} aria-current={p.patientId === openId} className={`w-full text-left px-4 py-3 focus-visible:!outline-offset-[-2px] ${p.patientId === openId ? 'bg-brand-50 shadow-[inset_4px_0_0_#11706C]' : 'hover:bg-soft-gray'}`}><strong className="text-sm block">{p.fullName}</strong><span className="hint">{p.patientId}, {p.gender}, {p.phone}</span></button></li>)}
               {!patients.length && searching && <li><Loading bare label="Searching" /></li>}

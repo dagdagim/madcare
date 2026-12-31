@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { CheckCircle2 } from 'lucide-react';
 import { confirmReturningApi, returningCodeApi } from '../../services/api';
 import { IFoundFile } from '../../types';
+import { PatientNumberInput } from '../../components/PatientNumberInput';
 import { errorText } from '../../utils/notify';
 
 export interface ConfirmedFile extends IFoundFile { ticket: string }
@@ -17,6 +18,7 @@ interface Props {
 
 /** Someone who was here before proves it with a code to the phone in their file. The page never says whether there is a file. */
 export const ReturningPatient: React.FC<Props> = ({ who, onWho, file, onFile, onWithoutCode, date, fee }) => {
+  const [by, setBy] = useState<'number' | 'other'>('number');
   const [ticket, setTicket] = useState('');
   const [practice, setPractice] = useState('');
   const [code, setCode] = useState('');
@@ -60,11 +62,17 @@ export const ReturningPatient: React.FC<Props> = ({ who, onWho, file, onFile, on
   }
   return (
     <div className="space-y-4">
+      <fieldset><legend className="label">Find my file with</legend><div className="flex flex-wrap gap-2">
+        {([['number', 'Patient number', 'የታካሚ ቁጥር'], ['other', 'Phone or full name', 'ስልክ ወይም ሙሉ ስም']] as const).map(([id, label, am]) =>
+          <label key={id} className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm cursor-pointer ${by === id ? 'border-brand-600 bg-brand-50' : 'border-border-gray'}`}>
+            <input type="radio" name="find-by" className="w-4 h-4 accent-brand-600" checked={by === id} onChange={() => { setBy(id); onWho(''); setTicket(''); setError(''); }} /><span><strong>{label}</strong><span lang="am" className="block text-xs text-muted-navy">{am}</span></span></label>)}</div></fieldset>
       <div className="flex flex-wrap items-end gap-3">
-        <label className="flex-1 basis-64"><span className="label">Phone, patient number or full name</span><input autoComplete="off" className="field !py-2.5" placeholder="09… or MC-2026-…" value={who} onChange={e => { onWho(e.target.value); setTicket(''); }} onKeyDown={onEnter(send, who.trim().length > 2 && !wait)} /></label>
+        {by === 'number'
+          ? <div className="flex-1 basis-64 min-w-0"><p className="label">Type only the last digits <span lang="am" className="font-normal">የመጨረሻዎቹን ቁጥሮች ብቻ ያስገቡ</span></p><PatientNumberInput big onChange={n => { onWho(n); setTicket(''); }} onKeyDown={onEnter(send, !!who && !wait)} /></div>
+          : <label className="flex-1 basis-64"><span className="label">Phone or full name</span><input autoComplete="off" className="field !py-2.5" placeholder="09… or your name" value={who} onChange={e => { onWho(e.target.value); setTicket(''); }} onKeyDown={onEnter(send, who.trim().length > 2 && !wait)} /></label>}
         <button type="button" className={`btn ${ticket ? 'btn-quiet' : 'btn-primary'}`} disabled={busy || who.trim().length < 3 || wait > 0} onClick={send}>{ticket ? (wait ? `Send again in ${wait} s` : 'Send again') : 'Send me a code'}</button>
       </div>
-      {!ticket && <p className="hint">We send a code by SMS to the phone in your file, so nobody else can use it.<span lang="am" className="block">በፋይልዎ ላይ ባለው ስልክ ቁጥር ኮድ እንልካለን።</span></p>}
+      {!ticket && <p className="hint">{by === 'number' && 'Your patient number is in our SMS and on your slip. '}We send a code by SMS to the phone in your file, so nobody else can use it.<span lang="am" className="block">በፋይልዎ ላይ ባለው ስልክ ቁጥር ኮድ እንልካለን።</span></p>}
       {ticket && <div className="rounded-xl bg-soft-gray p-4 space-y-3">
         <p role="status" className="text-sm">If we found your file, a 6-digit code is on its way to the phone in it. It works for 10 minutes.</p>
         {practice && <p className="text-sm font-semibold text-amber-900 bg-amber-50 rounded-xl py-2 px-3">Practice system, no SMS was sent. The code is {practice}.</p>}
