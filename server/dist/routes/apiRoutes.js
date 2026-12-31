@@ -103,7 +103,10 @@ router.get('/appointments', auth_1.verifyToken, auth_1.staffOnly, apiControllers
 router.post('/appointments', auth_1.verifyToken, auth_1.staffOnly, bookingControllers_1.createAppointment);
 router.post('/appointments/:id/check-in', auth_1.verifyToken, cashDesk, bookingControllers_1.checkInAppointment);
 router.post('/appointments/:id/no-show', auth_1.verifyToken, cashDesk, bookingControllers_1.missedAppointment);
+router.post('/appointments/:id/patient', auth_1.verifyToken, cashDesk, bookingControllers_1.decidePatient);
 router.get('/public/booking', bookingControllers_1.getPublicBooking);
+router.post('/public/returning/code', bookingControllers_1.sendReturningCode);
+router.post('/public/returning/confirm', bookingControllers_1.confirmReturning);
 router.post('/public/appointments', bookingControllers_1.createPublicAppointment);
 // Appointment reminders by SMS
 router.get('/reminders', auth_1.verifyToken, (0, auth_1.requireRole)(['receptionist']), reminderControllers_1.getReminders);

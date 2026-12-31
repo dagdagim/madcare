@@ -4,6 +4,7 @@ import { atLeast, oneOf, repos } from '../config/repo';
 import { db } from '../db/client';
 import { chapaPayments, invoices } from '../db/schema';
 import { backToWebsite, ChapaError, chapaStatus, closeChapaLink, lookUp, openCheckout } from '../services/chapa';
+import { cardOf } from '../services/card';
 import { BOOKING_PAID, textBookingPaid } from '../services/bookingText';
 import { AWAITING_PAYMENT } from '../services/registration';
 import { localDate } from '../config/hospitalTime';
@@ -148,7 +149,7 @@ export const getPublicPayment = handler(async (req, res) => {
   const bill = await repos.invoices.findOne({ invoiceId: payment.invoiceId });
   const appointment = bill.orderId ? await repos.appointments.findOne({ appointmentId: bill.orderId }) : null;
   const texted = appointment && await repos.smsMessages.findOne({ appointmentId: appointment.appointmentId, purpose: BOOKING_PAID, status: 'SENT' });
-  return res.json({ status: payment.status, amount: payment.amount, appointmentId: appointment?.appointmentId, date: appointment?.date, timeSlot: appointment?.timeSlot, texted: !!texted });
+  return res.json({ status: payment.status, amount: payment.amount, appointmentId: appointment?.appointmentId, date: appointment?.date, timeSlot: appointment?.timeSlot, texted: !!texted, cardUntil: (await cardOf(bill.patientId))?.until });
 });
 
 /** "Try again" on the booking page: a new link for the same booking. The old one is closed first, so nobody pays twice. */

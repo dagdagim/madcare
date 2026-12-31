@@ -61,7 +61,7 @@ import { callPatient, getDisplay, skipPatient } from '../controllers/displayCont
 import { getReminders, runReminders } from '../controllers/reminderControllers';
 import { changePassword, closeUser, createUser, getCurrentUser, getUsers, login, reopenUser, resetPassword } from '../controllers/accountControllers';
 import { getPatientNumber, textPatientNumber } from '../controllers/patientNumberController';
-import { checkInAppointment, createAppointment, createPublicAppointment, getPublicBooking, missedAppointment } from '../controllers/bookingControllers';
+import { checkInAppointment, confirmReturning, createAppointment, createPublicAppointment, decidePatient, getPublicBooking, missedAppointment, sendReturningCode } from '../controllers/bookingControllers';
 import { cancelChapa, chapaCalled, chapaRefunded, getChapa, getChapaPayment, getPublicPayment, retryPublicPayment, startChapa } from '../controllers/chapaControllers';
 import { getMinistryReport } from '../controllers/ministryReportController';
 
@@ -171,7 +171,10 @@ router.get('/appointments', verifyToken, staffOnly, getAppointments);
 router.post('/appointments', verifyToken, staffOnly, createAppointment);
 router.post('/appointments/:id/check-in', verifyToken, cashDesk, checkInAppointment);
 router.post('/appointments/:id/no-show', verifyToken, cashDesk, missedAppointment);
+router.post('/appointments/:id/patient', verifyToken, cashDesk, decidePatient);
 router.get('/public/booking', getPublicBooking);
+router.post('/public/returning/code', sendReturningCode);
+router.post('/public/returning/confirm', confirmReturning);
 router.post('/public/appointments', createPublicAppointment);
 
 // Appointment reminders by SMS

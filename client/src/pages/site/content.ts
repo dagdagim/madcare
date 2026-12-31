@@ -32,8 +32,8 @@ export const SERVICES: Array<{ name: string; text: string }> = [
 ];
 
 export const QUESTIONS: Array<{ q: string; a: string }> = [
-  { q: 'Do I pay when I book?', a: 'Yes. An online booking needs the 100 ETB registration fee, paid with Chapa on your phone. Without a booking you pay it at reception, also in cash.' },
-  { q: 'What happens after I book?', a: 'As soon as Chapa confirms your payment, you get an appointment number and an SMS with your patient ID. Show either one at reception and come ten minutes early.' },
+  { q: 'Do I pay when I book?', a: 'The 100 ETB card fee covers your visits for two months. If you paid it less than two months ago, booking is free. Otherwise you pay it with Chapa when you book, or at reception, also in cash.' },
+  { q: 'What happens after I book?', a: 'As soon as the booking is confirmed, you get an appointment number and an SMS with your patient ID. Show either one at reception and come ten minutes early.' },
   { q: 'How do I get my results?', a: 'The laboratory and radiology send them to your doctor’s screen, and the doctor explains them to you.' },
   { q: 'Can I come without a booking?', a: 'Yes. Go to reception. In an emergency, come straight in at any hour. You are treated before you pay.' }
 ];

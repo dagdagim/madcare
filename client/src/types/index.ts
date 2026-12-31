@@ -327,15 +327,26 @@ export interface IAppointment {
   timeSlot: string;
   reason: string;
   status: string;
+  /** Booked online and confirmed with a code. */
+  returning?: boolean;
+  /** No fee was asked, because the card is paid until this day. */
+  cardUntil?: string;
+  /** This older file may be the same person. Reception decides. */
+  possiblePatientId?: string;
   createdAt: string;
 }
+/** The last paid card fee and the last day it covers. */
+export interface ICard { paidOn: string; until: string }
+export interface IFoundFile { patientId: string; fullName: string; phone: string; cardUntil?: string }
 export type Appointment = IAppointment;
 /** What the desk gets back when it also asked for the registration fee. */
 export interface IBookedWithFee extends IAppointment { invoice?: IInvoice; payment?: IChapaPayment | null; problem?: string; test?: boolean }
 /** An online booking before its fee is paid. The appointment number comes with the payment. */
 export interface IPublicBooking { txRef: string; checkoutUrl: string; amount: number; status: IChapaPayment['status']; test: boolean; minutesToPay: number }
-export interface IPublicPayment { status: IChapaPayment['status']; failed?: boolean; amount?: number; appointmentId?: string; date?: string; timeSlot?: string; texted?: boolean }
-export interface IBookingState { open: boolean; test: boolean; fee: number; minutesToPay: number }
+/** A returning patient with a valid card is booked at once. */
+export interface IBookedFree { status: 'BOOKED'; appointmentId: string; date: string; timeSlot: string; texted: boolean; cardUntil: string }
+export interface IPublicPayment { status: IChapaPayment['status']; failed?: boolean; amount?: number; appointmentId?: string; date?: string; timeSlot?: string; texted?: boolean; cardUntil?: string }
+export interface IBookingState { open: boolean; test: boolean; fee: number; minutesToPay: number; codes?: boolean; cardMonths?: number }
 
 export interface IAdmission {
   _id: string;
@@ -479,7 +490,9 @@ export interface IWardMedicine extends IWardMedicineDraft {
 export interface IRoomCall { token: string; room: string; calledAt: string }
 export interface IPatientDetails { gender?: string; bloodGroup?: string; heightCm?: number; allergies?: string[]; chronicConditions?: string[]; longTermMedicines?: string[] }
 export interface IDisplay { calls: IRoomCall[]; now: string; onScreen: number; waiting: { triage: number; doctor: number; pharmacy: number } }
-export interface IPatientNumber { ready: boolean; test: boolean; phoneOk: boolean; text: string; last: { status: string; at: string } | null }
+export interface IPatientNumber { ready: boolean; test: boolean; phoneOk: boolean; text: string; waiting?: IWaiting | null; last: { status: string; at: string } | null }
+/** The number the waiting-room screen shows for the visit that is open now. */
+export interface IWaiting { token: string; department: string; doctor?: string; since: string }
 export interface IReminders {
   provider: string; test: boolean; known: boolean; missing: string[]; ready: boolean; date: string; sendsFrom: number; sendsUntil: number; example: string;
   appointments: Array<{ appointmentId: string; patientName: string; timeSlot: string; phone: string; phoneOk: boolean; status: string | null; error?: string }>;

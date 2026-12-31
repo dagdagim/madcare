@@ -20,6 +20,9 @@ import {
   IChapaResult,
   IBookedWithFee,
   IPublicBooking,
+  IBookedFree,
+  ICard,
+  IFoundFile,
   IPublicPayment,
   IBookingState,
   IAppointment,
@@ -69,7 +72,7 @@ export const getCurrentUserApi = () => api.get<IUser>('/auth/me');
 // Patients & Reception
 export const searchPatientsApi = (query?: string) => api.get<IPatient[]>(`/patients${query ? `?query=${encodeURIComponent(query)}` : ''}`);
 export const getPatientsApi = searchPatientsApi;
-export const getPatientByIdApi = (id: string) => api.get<{ patient: IPatient; visits: IVisit[] }>(`/patients/${id}`);
+export const getPatientByIdApi = (id: string) => api.get<{ patient: IPatient; visits: IVisit[]; card: ICard | null }>(`/patients/${id}`);
 export const createPatientApi = (data: Partial<IPatient>) => api.post<IPatient>('/patients', data);
 
 // Visits & Queue
@@ -161,7 +164,10 @@ export const getAppointmentsApi = () => api.get<IAppointment[]>('/appointments')
 export const createAppointmentApi = (data: Partial<IAppointment> & { askFee?: boolean }) => api.post<IBookedWithFee>('/appointments', data);
 export const checkInApi = (appointmentId: string) => api.post<IVisit>(`/appointments/${appointmentId}/check-in`);
 export const missedAppointmentApi = (appointmentId: string) => api.post<IAppointment>(`/appointments/${appointmentId}/no-show`);
-export const createPublicAppointmentApi = (data: any) => api.post<IPublicBooking>('/public/appointments', data);
+export const createPublicAppointmentApi = (data: any) => api.post<IPublicBooking | IBookedFree>('/public/appointments', data);
+export const returningCodeApi = (who: string) => api.post<{ ticket: string; practiceCode?: string }>('/public/returning/code', { who });
+export const confirmReturningApi = (ticket: string, code: string) => api.post<{ patients: IFoundFile[] }>('/public/returning/confirm', { ticket, code });
+export const decidePatientApi = (appointmentId: string, same: boolean) => api.post<IAppointment>(`/appointments/${appointmentId}/patient`, { same });
 export const publicPaymentApi = (txRef: string) => api.get<IPublicPayment>(`/public/payments/${txRef}`);
 export const retryPublicPaymentApi = (txRef: string) => api.post<{ txRef: string; status: string; checkoutUrl?: string }>(`/public/payments/${encodeURIComponent(txRef)}/again`);
 export const bookingStateApi = () => api.get<IBookingState>('/public/booking');

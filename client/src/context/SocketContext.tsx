@@ -35,7 +35,7 @@ export const SocketProvider: React.FC<{ children: React.ReactNode }> = ({ childr
     if (!token || !staff) return;
     const connection = io(SOCKET_URL || '/', { path: '/socket.io', auth: { token } });
 
-    connection.on('lab-order-new', (d: any) => addNotification('New lab order', `${d?.order?.patientName || 'A patient'}, ${d?.order?.orderId || ''}`));
+    connection.on('lab-order-new', (d: any) => addNotification(d?.added ? 'Tests added to a lab order' : 'New lab order', `${d?.order?.patientName || 'A patient'}, ${d?.order?.orderId || ''}`));
     connection.on('radiology-order-new', (d: any) => addNotification('New scan order', `${d?.order?.patientName || 'A patient'}, ${d?.order?.orderId || ''}`));
     connection.on('lab-result-ready', (d: any) => addNotification('Lab results ready', d?.patientName || 'Open your patient list to see them.', 'success'));
     connection.on('radiology-result-ready', (d: any) => addNotification('Scan report ready', d?.patientName || 'Open your patient list to see it.', 'success'));

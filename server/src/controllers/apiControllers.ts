@@ -6,6 +6,7 @@ import { append, contains, createNumbered, noneOf, not, plus, repos } from '../c
 import { isDatabaseUp, isDemo } from '../db/client';
 import { HttpError } from '../config/httpError';
 import { AWAITING_PAYMENT, cameToBooking } from '../services/registration';
+import { cardOf } from '../services/card';
 import { saveDetails, SEXES } from '../services/patientDetails';
 
 // Helper to log audit
@@ -33,10 +34,10 @@ export const recordAudit = async (req: AuthRequest, action: string, details: str
 export const searchPatients = async (req: AuthRequest, res: Response) => {
   try {
     const q = String(req.query.query || '').trim();
-    if (!q) return res.json(await repos.patients.find({}, { by: 'registrationDate', limit: 20 }));
+    if (!q) return res.json(await repos.patients.find({ mergedInto: null }, { by: 'registrationDate', limit: 20 }));
     const like = contains(q);
     const any = ['patientId', 'fullName', 'phone', 'nationalId', 'email'].map(field => ({ [field]: like }));
-    return res.json(await repos.patients.find({ any }, { by: 'registrationDate', limit: 50 }));
+    return res.json(await repos.patients.find({ any, mergedInto: null }, { by: 'registrationDate', limit: 50 }));
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
   }
@@ -45,9 +46,10 @@ export const searchPatients = async (req: AuthRequest, res: Response) => {
 export const getPatientById = async (req: AuthRequest, res: Response) => {
   try {
     const { id } = req.params;
-    const patient = await repos.patients.findOne({ any: [{ patientId: id }, { _id: id }] });
+    const file = await repos.patients.findOne({ any: [{ patientId: id }, { _id: id }] });
+    const patient = file?.mergedInto ? await repos.patients.findOne({ patientId: file.mergedInto }) : file;
     if (!patient) return res.status(404).json({ message: 'Patient not found' });
-    return res.json({ patient, visits: await repos.visits.find({ patientId: patient.patientId }, { by: 'registrationDate' }) });
+    return res.json({ patient, visits: await repos.visits.find({ patientId: patient.patientId }, { by: 'registrationDate' }), card: await cardOf(patient.patientId) });
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
   }
@@ -66,7 +68,7 @@ export const newAppointment = (data: any) => createNumbered(repos.appointments, 
 export const createPatient = async (req: AuthRequest, res: Response) => {
   try {
     // Only a lab test confirms a blood group.
-    const { bloodGroupConfirmedAt, bloodGroupConfirmedBy, ...details } = req.body;
+    const { bloodGroupConfirmedAt, bloodGroupConfirmedBy, mergedInto, ...details } = req.body;
     if (!SEXES.includes(details.gender)) return res.status(400).json({ message: 'Choose the patient’s sex.' });
     const patient = await newPatient(details);
     await recordAudit(req, 'CREATE_PATIENT', `Registered new patient ${patient.fullName} (${patient.patientId})`, patient.patientId);

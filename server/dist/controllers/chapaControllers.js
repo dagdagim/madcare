@@ -7,6 +7,7 @@ const repo_1 = require("../config/repo");
 const client_1 = require("../db/client");
 const schema_1 = require("../db/schema");
 const chapa_1 = require("../services/chapa");
+const card_1 = require("../services/card");
 const bookingText_1 = require("../services/bookingText");
 const registration_1 = require("../services/registration");
 const hospitalTime_1 = require("../config/hospitalTime");
@@ -157,7 +158,7 @@ exports.getPublicPayment = (0, clinicalControllers_1.handler)(async (req, res) =
     const bill = await repo_1.repos.invoices.findOne({ invoiceId: payment.invoiceId });
     const appointment = bill.orderId ? await repo_1.repos.appointments.findOne({ appointmentId: bill.orderId }) : null;
     const texted = appointment && await repo_1.repos.smsMessages.findOne({ appointmentId: appointment.appointmentId, purpose: bookingText_1.BOOKING_PAID, status: 'SENT' });
-    return res.json({ status: payment.status, amount: payment.amount, appointmentId: appointment?.appointmentId, date: appointment?.date, timeSlot: appointment?.timeSlot, texted: !!texted });
+    return res.json({ status: payment.status, amount: payment.amount, appointmentId: appointment?.appointmentId, date: appointment?.date, timeSlot: appointment?.timeSlot, texted: !!texted, cardUntil: (await (0, card_1.cardOf)(bill.patientId))?.until });
 });
 /** "Try again" on the booking page: a new link for the same booking. The old one is closed first, so nobody pays twice. */
 exports.retryPublicPayment = (0, clinicalControllers_1.handler)(async (req, res) => {

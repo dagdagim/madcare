@@ -1,7 +1,10 @@
+import { and, eq } from 'drizzle-orm';
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
 import { localDate } from '../config/hospitalTime';
-import { atLeast, createNumbered, not, oneOf, plus, Repo, repos } from '../config/repo';
+import { atLeast, createNumbered, not, oneOf, plus, Repo, repos, toRow } from '../config/repo';
+import { db } from '../db/client';
+import { invoices, laboratoryOrders } from '../db/schema';
 import { checkPrescription, SafetyAlert } from '../services/prescriptionSafety';
 import { analytesFor, askedFor, flagFor, readingFor } from '../services/labReference';
 import { closeChapaLink } from '../services/chapa';
@@ -232,24 +235,82 @@ const createOrderInvoice = async (order: { orderId: string; visitId: string; pat
   });
 };
 
+/** One order at a time for each visit, so two sends at the same moment do not both miss the other one. */
+const ordering = new Map<string, Promise<unknown>>();
+const inTurn = async <T>(visitId: string, work: () => Promise<T>): Promise<T> => {
+  const mine = (ordering.get(visitId) || Promise.resolve()).catch(() => undefined).then(work);
+  ordering.set(visitId, mine);
+  try {
+    return await mine;
+  } finally {
+    if (ordering.get(visitId) === mine) ordering.delete(visitId);
+  }
+};
+
+const PRIORITY = ['Normal', 'Urgent', 'STAT'];
+const labLines = (tests: any[]) => tests.map(t => ({ description: `Laboratory: ${t.testName}`, category: 'Laboratory', quantity: 1, unitPrice: t.price, totalPrice: t.price }));
+const together = (first: unknown, second: unknown, mark: string) => [...new Set([...text(first).split(mark), ...text(second).split(mark)].map(t => t.trim()).filter(Boolean))].join(mark);
+
+/** Puts more tests on an order that is not paid yet, and on its bill. Null when there is none, or when it was paid just now. */
+const addToUnpaidOrder = async (orders: any[], wanted: any) => {
+  for (const order of orders.filter(o => o.paymentStatus === 'UNPAID' && o.orderStatus === 'ORDERED')) {
+    const bill = await repos.invoices.findOne({ orderId: order.orderId, paymentStatus: oneOf(['UNPAID', 'PARTIAL']) });
+    // An open link asks for the old amount, so it is closed first.
+    if (!bill || await closeChapaLink(bill.invoiceId) === 'PAID') continue;
+    const items = [...bill.items, ...labLines(wanted.tests)];
+    const subtotal = Number(items.reduce((sum: number, i: any) => sum + i.totalPrice, 0).toFixed(2));
+    const insuranceAmount = Number((subtotal * (bill.insuranceCoveragePercent || 0) / 100).toFixed(2));
+    const tests = [...order.tests, ...wanted.tests];
+    // The order and its bill change together or not at all, and only while nobody has paid in between.
+    const saved = await db().transaction(async tx => {
+      const [changed] = await tx.update(invoices).set(toRow(invoices, { items, subtotal, insuranceAmount, patientAmount: Number((subtotal - insuranceAmount).toFixed(2)) }, true))
+        .where(and(eq(invoices.invoiceId, bill.invoiceId), eq(invoices.paidAmount, bill.paidAmount || 0), eq(invoices.paymentStatus, bill.paymentStatus))).returning();
+      if (!changed) return false;
+      await tx.update(laboratoryOrders).set(toRow(laboratoryOrders, {
+        tests, totalPrice: Number(tests.reduce((sum: number, t: any) => sum + t.price, 0).toFixed(2)),
+        sampleType: together(order.sampleType, wanted.sampleType, ', '), comments: together(order.comments, wanted.comments, '; '), suspectedDisease: together(order.suspectedDisease, wanted.suspectedDisease, '; '),
+        priority: PRIORITY[Math.max(PRIORITY.indexOf(order.priority), PRIORITY.indexOf(wanted.priority))]
+      }, true)).where(eq(laboratoryOrders.orderId, order.orderId));
+      return true;
+    });
+    if (saved) return repos.labOrders.findOne({ orderId: order.orderId });
+  }
+  return null;
+};
+
+const sameTest = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+
 export const createLabOrder = handler(async (req, res) => {
   const { visitId, sampleType, suspectedDisease, priority, comments } = req.body;
   const visit = await getOpenVisit(visitId);
-  const tests = (req.body.tests || []).filter((t: any) => text(t?.testName)).map((t: any) => ({ testName: text(t.testName), price: Math.max(0, Number(t.price) || 0), status: 'PENDING' }));
+  const tests: any[] = (req.body.tests || []).filter((t: any) => text(t?.testName)).map((t: any) => ({ testName: text(t.testName), price: Math.max(0, Number(t.price) || 0), status: 'PENDING' }))
+    .filter((t: any, i: number, all: any[]) => all.findIndex(x => sameTest(x.testName, t.testName)) === i);
   if (!tests.length) throw new HttpError(400, 'Choose at least one test.');
-  await refuseWrongSex(visit.patientId, tests.map((t: any) => t.testName));
+  await refuseWrongSex(visit.patientId, tests.map(t => t.testName));
 
-  const totalPrice = tests.reduce((sum: number, t: any) => sum + t.price, 0);
-  const order = await createNumbered(repos.labOrders, 'orderId', 'LAB', 322, {
-    visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user!.id, doctorName: req.user!.name,
-    sampleType: sampleType || 'Blood', suspectedDisease: text(suspectedDisease), tests, priority: priority || 'Normal',
-    paymentStatus: totalPrice ? 'UNPAID' : 'EXEMPT', totalPrice, orderStatus: 'ORDERED', comments: text(comments), createdAt: new Date()
+  const { order, added } = await inTurn(visit.visitId, async () => {
+    const open = await repos.labOrders.find({ visitId: visit.visitId, orderStatus: not('COMPLETED') });
+    const twice = tests.flatMap(t => open.filter(o => o.tests.some((x: any) => sameTest(x.testName, t.testName))).slice(0, 1).map(o => ({ testName: t.testName, orderId: o.orderId })));
+    if (twice.length) {
+      throw new HttpError(409, `Already ordered in this visit and not finished: ${twice.map(t => `${t.testName} (${t.orderId})`).join(', ')}. Nothing was sent. Take ${twice.length > 1 ? 'them' : 'it'} off the list and send again.`, { alreadyOrdered: twice });
+    }
+    const totalPrice = tests.reduce((sum, t) => sum + t.price, 0);
+    const wanted = { sampleType: text(sampleType) || 'Blood', suspectedDisease: text(suspectedDisease), tests, priority: priority || 'Normal', comments: text(comments) };
+    const joined = await addToUnpaidOrder(open, wanted);
+    if (joined) return { order: joined, added: true };
+    const created = await createNumbered(repos.labOrders, 'orderId', 'LAB', 322, {
+      visitId: visit.visitId, patientId: visit.patientId, patientName: visit.patientName, doctorId: req.user!.id, doctorName: req.user!.name,
+      ...wanted, paymentStatus: totalPrice ? 'UNPAID' : 'EXEMPT', totalPrice, orderStatus: 'ORDERED', createdAt: new Date()
+    });
+    await createOrderInvoice(created, labLines(tests));
+    return { order: created, added: false };
   });
-  await createOrderInvoice(order, tests.map((t: any) => ({ description: `Laboratory: ${t.testName}`, category: 'Laboratory', quantity: 1, unitPrice: t.price, totalPrice: t.price })));
-  await moveVisit(visitId, 'LAB_REQUESTED', `Lab tests ordered for ${visit.patientName}`);
-  emitEvent('lab-order-new', { order, message: `${order.priority === 'Normal' ? 'New' : order.priority} lab order ${order.orderId} for ${visit.patientName}` }, 'lab-room');
-  await recordAudit(req, 'CREATE_LAB_ORDER', `Created lab order ${order.orderId} for ${visit.patientName}`, visit.patientId);
-  return res.status(201).json(order);
+
+  await moveVisit(visit.visitId, 'LAB_REQUESTED', `Lab tests ordered for ${visit.patientName}`);
+  emitEvent('lab-order-new', { order, added, message: added ? `Tests added to lab order ${order.orderId} for ${visit.patientName}` : `${order.priority === 'Normal' ? 'New' : order.priority} lab order ${order.orderId} for ${visit.patientName}` }, 'lab-room');
+  if (added) await recordAudit(req, 'ADD_LAB_TESTS', `Added ${tests.map(t => t.testName).join(', ')} to lab order ${order.orderId} for ${visit.patientName}`, visit.patientId);
+  else await recordAudit(req, 'CREATE_LAB_ORDER', `Created lab order ${order.orderId} for ${visit.patientName}`, visit.patientId);
+  return res.status(added ? 200 : 201).json(order);
 });
 
 export const createRadiologyOrder = handler(async (req, res) => {
@@ -651,12 +712,12 @@ const takePayment = async (req: AuthRequest, invoice: any, amount: number, payme
   await stopChapaLink(invoice.invoiceId);
   const paidAmount = Number(((invoice.paidAmount || 0) + amount).toFixed(2));
   const isPaid = paidAmount >= invoice.patientAmount;
-  // Saved only if nobody else took a payment meanwhile, or that payment would be lost.
-  const updated = await repos.invoices.updateOne({ invoiceId: invoice.invoiceId, paidAmount: invoice.paidAmount || 0, paymentStatus: invoice.paymentStatus }, {
+  // Saved only if nobody else took a payment or changed the bill meanwhile, or money would be lost.
+  const updated = await repos.invoices.updateOne({ invoiceId: invoice.invoiceId, paidAmount: invoice.paidAmount || 0, patientAmount: invoice.patientAmount, paymentStatus: invoice.paymentStatus }, {
     paidAmount, paymentMethod: paymentMethod || 'Cash', cashierName: req.user!.name, paidAt: new Date(),
     paymentStatus: isPaid ? 'PAID' : 'PARTIAL', ...(isPaid ? { receiptId: invoice.invoiceId.replace('INV-', 'REC-') } : {})
   });
-  if (!updated) throw new HttpError(409, 'Another payment was just taken for this bill. Open it again.');
+  if (!updated) throw new HttpError(409, 'This bill has just changed. Open it again.');
   if (isPaid) await releasePaidServices(updated);
   await recordAudit(req, 'PROCESS_PAYMENT', `Received ${amount} ETB via ${paymentMethod || 'Cash'} for ${invoice.invoiceId}`, invoice.patientId);
   return updated;

@@ -33,7 +33,7 @@ var __importStar = (this && this.__importStar) || (function () {
     };
 })();
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.createNumbered = exports.nextId = exports.repos = exports.toRow = exports.DatabaseError = exports.append = exports.plus = exports.contains = exports.between = exports.atLeast = exports.before = exports.oneOf = exports.noneOf = exports.not = void 0;
+exports.createNumbered = exports.nextId = exports.repos = exports.toRow = exports.DatabaseError = exports.append = exports.plus = exports.contains = exports.endsWithDigits = exports.between = exports.atLeast = exports.before = exports.oneOf = exports.noneOf = exports.not = void 0;
 const drizzle_orm_1 = require("drizzle-orm");
 const client_1 = require("../db/client");
 const schema = __importStar(require("../db/schema"));
@@ -62,6 +62,9 @@ const atLeast = (value) => new Op((c, cast) => (0, drizzle_orm_1.gte)(c, cast(va
 exports.atLeast = atLeast;
 const between = (from, to) => new Op((c, cast) => (0, drizzle_orm_1.and)((0, drizzle_orm_1.gte)(c, cast(from)), (0, drizzle_orm_1.lt)(c, cast(to))));
 exports.between = between;
+/** Phone numbers are written with and without spaces, so only the digits are compared. */
+const endsWithDigits = (digits) => new Op(c => (0, drizzle_orm_1.sql) `regexp_replace(${c}, '\\D', '', 'g') like ${`%${digits}`}`);
+exports.endsWithDigits = endsWithDigits;
 const contains = (value) => new Op(c => (0, drizzle_orm_1.ilike)(c, `%${value.replace(/[\\%_]/g, '\\$&')}%`));
 exports.contains = contains;
 /** Changes worked out by the database, so two people saving at once do not undo each other. */

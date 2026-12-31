@@ -180,6 +180,14 @@ test('a patient gets the number by SMS once, and never a guessed blood group', {
   assert.equal((await send()).status, 409, 'not again within a minute');
   assert.equal(ok(await call('receptionist', 'GET', `/patients/${p.patientId}/number`)).last.status, 'SENT');
 
+  // With an open visit the waiting number comes along, in the message and on the slip.
+  assert.equal(before.waiting, null);
+  const v = ok(await call('receptionist', 'POST', '/visits', { patientId: p.patientId, visitType: 'Outpatient', department: 'General Medicine', reasonForVisit: 'Private reason' }), 201);
+  const now = ok(await call('receptionist', 'GET', `/patients/${p.patientId}/number`));
+  assert.deepEqual([now.waiting.token, now.waiting.department], [v.queueToken, 'General Medicine']);
+  assert.ok(now.text.includes(p.patientId) && now.text.split(v.queueToken).length === 3 && !/Private|General Medicine/.test(now.text), 'in English and Amharic, nothing about health');
+  assert.ok(now.text.length <= 201, 'not longer than three parts');
+
   const landline = ok(await register({ phone: '011 550 0000' }), 201);
   assert.equal(ok(await call('receptionist', 'GET', `/patients/${landline.patientId}/number`)).phoneOk, false);
   assert.equal((await call('receptionist', 'POST', `/patients/${landline.patientId}/number/sms`)).status, 400);

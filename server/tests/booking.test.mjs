@@ -43,6 +43,7 @@ const pay = async txRef => { paid[txRef] = 1; ok(await call(null, 'GET', `/publi
 const state = async txRef => ok(await call(null, 'GET', `/public/payments/${txRef}`));
 const booking = async txRef => { const id = (await state(txRef)).appointmentId; return (await appointments()).find(a => a.appointmentId === id); };
 const checkIn = b => call('receptionist', 'POST', `/appointments/${b.appointmentId}/check-in`);
+const cardEnd = date => { const [y, m, d] = date.split('-').map(Number); return new Date(Date.UTC(y, m + 1, Math.min(d, new Date(Date.UTC(y, m + 2, 0)).getUTCDate()))).toISOString().slice(0, 10); };
 const textsTo = phone => texts.filter(t => t.to === `+251${phone.slice(1)}`);
 
 test('online: nothing is booked before Chapa confirms, then the number comes by SMS', async () => {
@@ -64,7 +65,7 @@ test('online: nothing is booked before Chapa confirms, then the number comes by 
   paid[b.txRef] = 1;
   await Promise.all([...Array(4)].map(() => call(null, 'GET', `/public/chapa?trx_ref=${b.txRef}&status=success`)));
   const done = await mine();
-  assert.deepEqual(await state(b.txRef), { status: 'PAID', amount: 100, appointmentId: done.appointmentId, date: day(0), timeSlot: '05:00 PM', texted: true });
+  assert.deepEqual(await state(b.txRef), { status: 'PAID', amount: 100, appointmentId: done.appointmentId, date: day(0), timeSlot: '05:00 PM', texted: true, cardUntil: cardEnd(day(0)) });
   assert.equal(done.status, 'Scheduled', 'on the triage list for today, but nobody has seen them yet');
   assert.equal(ok(await checkIn(done)).status, 'WAITING_TRIAGE');
   assert.equal((await mine()).status, 'Checked-In');
@@ -208,6 +209,132 @@ test('the desk books, asks for the fee, and can still take cash', async () => {
   assert.equal(textsTo(phone).filter(t => t.message.includes(c.appointmentId)).length, 1, 'a Chapa payment at the desk is confirmed by SMS too');
   const free = ok(await call('receptionist', 'POST', '/appointments', ask()), 201);
   assert.deepEqual([free.visitId, free.payment], [undefined, undefined], 'a follow-up has no fee');
+});
+
+const register = async (extra = {}) => ok(await call('receptionist', 'POST', '/patients', { fullName: `Hana ${Math.random().toString(36).slice(2, 8)}`, age: 30, dob: '1996-01-01', gender: 'Female', phone: phoneNumber(), allergies: ['Penicillin'], chronicConditions: [], ...extra }), 201);
+const payCard = async p => ok(await call('receptionist', 'POST', '/billing/invoices', { patientId: p.patientId, patientName: p.fullName, items: [{ description: 'Registration and card fee', category: 'Registration', quantity: 1, unitPrice: 100, totalPrice: 100 }], paymentStatus: 'PAID', paymentMethod: 'Cash' }), 201);
+const askCode = async who => ok(await call(null, 'POST', '/public/returning/code', { who }));
+const codeFor = async phone => { for (let i = 0; i < 40; i++) { const t = textsTo(phone).findLast(x => /is your code/.test(x.message)); if (t) return t.message.match(/\d{6}/)[0]; await new Promise(r => setTimeout(r, 100)); } };
+const confirm = (ticket, code) => call(null, 'POST', '/public/returning/confirm', { ticket, code });
+const back = (ticket, p, extra) => call(null, 'POST', '/public/appointments', { ticket, patientId: p.patientId, date: day(3), timeSlot: '10:00 AM', reason: 'Check', ...extra });
+const file = async id => call('receptionist', 'GET', `/patients/${id}`);
+
+test('a returning patient books into the old file, and a card younger than two months is not paid again', async () => {
+  const p = await register();
+  await payCard(p);
+  assert.equal(ok(await file(p.patientId)).card.until, cardEnd(day(0)));
+  const { ticket, ...nothing } = await askCode(p.phone.replace(/^0/, '+251 '));
+  assert.deepEqual(nothing, {}, 'the page is told nothing about a file');
+  const code = await codeFor(p.phone);
+  assert.equal((await back(ticket, p)).status, 410, 'no booking before the code');
+  assert.equal((await confirm(ticket, code === '000000' ? '111111' : '000000')).status, 400);
+  assert.deepEqual(ok(await confirm(ticket, code)).patients, [{ patientId: p.patientId, fullName: p.fullName, phone: p.phone, cardUntil: cardEnd(day(0)) }]);
+  assert.equal((await confirm(ticket, code)).status, 400, 'a code works once');
+  assert.equal((await back(ticket, { patientId: 'MC-2026-000001' })).status, 410, 'only the confirmed file');
+
+  const b = ok(await back(ticket, p), 201);
+  assert.deepEqual([b.status, b.checkoutUrl, b.cardUntil, b.texted], ['BOOKED', undefined, cardEnd(day(0)), true]);
+  const a = (await appointments()).find(x => x.appointmentId === b.appointmentId);
+  assert.deepEqual([a.patientId, a.patientName, a.status, a.returning, (await visit(a.visitId)).status], [p.patientId, p.fullName, 'Scheduled', true, 'REGISTERED']);
+  assert.equal((await bills()).filter(i => i.patientId === p.patientId).length, 1, 'no new bill');
+  const said = textsTo(p.phone).find(t => t.message.includes(b.appointmentId)).message;
+  assert.ok(/No fee/.test(said) && !said.includes(p.fullName) && /^[\x20-\x7e]*$/.test(said) && said.length <= 160);
+  assert.equal(ok(await checkIn(a)).status, 'WAITING_TRIAGE', 'checked in without paying');
+  assert.equal(ok(await call('receptionist', 'GET', `/patients?query=${p.phone}`)).length, 1, 'no second file');
+
+  // The card must still be valid on the day of the visit.
+  const late = ok(await back(ticket, p, { date: day(75) }), 201);
+  assert.deepEqual([late.status, late.amount], ['PENDING', 100]);
+  await pay(late.txRef);
+  assert.deepEqual([(await booking(late.txRef)).patientId, (await booking(late.txRef)).cardUntil], [p.patientId, undefined]);
+
+  ok(await back(ticket, p, { date: day(4) }), 201);
+  assert.equal((await back(ticket, p, { date: day(4) })).status, 409, 'not twice at the same time');
+  ok(await back(ticket, p, { date: day(5) }), 201);
+  assert.equal((await back(ticket, p, { date: day(6) })).status, 409, 'a valid card does not fill the calendar');
+});
+
+test('a returning patient without a paid card pays the fee, found by number or by name', async () => {
+  const p = await register();
+  const byNumber = await askCode(p.patientId.toLowerCase().replaceAll('-', ' '));
+  ok(await confirm(byNumber.ticket, await codeFor(p.phone)));
+  const b = ok(await back(byNumber.ticket, p), 201);
+  assert.deepEqual([b.status, b.amount], ['PENDING', 100]);
+  await pay(b.txRef);
+  assert.equal((await booking(b.txRef)).patientId, p.patientId);
+  assert.equal(ok(await file(p.patientId)).card.until, cardEnd(day(0)), 'the new payment starts two new months');
+
+  const named = await register();
+  const byName = await askCode(`  ${named.fullName.toUpperCase()} `);
+  assert.equal(ok(await confirm(byName.ticket, await codeFor(named.phone))).patients[0].patientId, named.patientId);
+
+  // One phone, two people: the code opens both and the patient chooses.
+  const phone = phoneNumber(), mother = await register({ phone }), child = await register({ phone, fullName: 'Child Hana', age: 4 });
+  const family = await askCode(phone);
+  assert.deepEqual(ok(await confirm(family.ticket, await codeFor(phone))).patients.map(x => x.patientId).sort(), [mother.patientId, child.patientId].sort());
+  // One name, two phones: the name does not say whose phone it is, so nobody gets a code.
+  const [x, y] = [await register({ fullName: 'Common Name' }), await register({ fullName: 'Common Name' })];
+  const unclear = await askCode('Common Name');
+  await new Promise(r => setTimeout(r, 400));
+  assert.deepEqual([textsTo(x.phone).length, textsTo(y.phone).length, typeof unclear.ticket], [0, 0, 'string']);
+});
+
+test('nobody learns whether there is a file, and a code cannot be guessed', async () => {
+  const unknown = await askCode(phoneNumber()), p = await register(), known = await askCode(p.phone);
+  assert.deepEqual(Object.keys(unknown), Object.keys(known));
+  const code = await codeFor(p.phone), wrong = code === '123456' ? '654321' : '123456';
+  assert.deepEqual((await confirm(unknown.ticket, wrong)).data, (await confirm(known.ticket, wrong)).data);
+  for (let i = 0; i < 4; i++) await confirm(known.ticket, wrong);
+  assert.equal((await confirm(known.ticket, code)).status, 400, 'five wrong codes close it');
+  assert.equal((await online({ patientId: p.patientId, patientName: 'Stranger Here' })).status, 201);
+  assert.equal((await appointments()).some(a => a.patientId === p.patientId), false, 'a patient number alone opens nothing');
+});
+
+test('without a code reception sees the older file and decides', async () => {
+  const p = await register();
+  await payCard(p);
+  const without = async extra => { const b = ok(await online({ patientPhone: p.phone, patientName: 'Hanna K', who: p.patientId, ...extra }), 201); assert.equal(b.amount, 100, 'the fee is asked, and nothing is said about the card'); await pay(b.txRef); return booking(b.txRef); };
+  const decide = (a, same, role = 'receptionist') => call(role, 'POST', `/appointments/${a.appointmentId}/patient`, { same });
+  const a = await without();
+  assert.notEqual(a.patientId, p.patientId);
+  assert.equal(a.possiblePatientId, p.patientId);
+  assert.ok(!textsTo(p.phone).some(t => t.message.includes(a.patientId)), 'the number of a file that may go is not sent');
+  assert.equal((await decide(a, true, 'nurse')).status, 403);
+  const moved = ok(await decide(a, true));
+  assert.deepEqual([moved.patientId, moved.patientName, moved.possiblePatientId, (await visit(a.visitId)).patientId], [p.patientId, p.fullName, undefined, p.patientId]);
+  assert.equal((await bills()).find(i => i.visitId === a.visitId).patientId, p.patientId);
+  assert.equal(ok(await file(a.patientId)).patient.patientId, p.patientId, 'the number of the empty file leads to the older one');
+  assert.equal(ok(await call('receptionist', 'GET', `/patients?query=${a.patientId}`)).length, 0, 'and it is off the lists');
+  assert.notEqual((await register()).patientId, a.patientId, 'nobody else ever gets that number');
+  assert.deepEqual(ok(await file(p.patientId)).patient.allergies, ['Penicillin'], 'the old file is unchanged');
+  assert.equal((await decide(a, true)).status, 409);
+
+  const other = await without({ date: day(4) });
+  ok(await decide(other, false));
+  const kept = (await appointments()).find(x => x.appointmentId === other.appointmentId);
+  assert.deepEqual([kept.patientId, kept.possiblePatientId], [other.patientId, undefined]);
+  // Already seen under the new file: it is not moved behind the nurse's back.
+  const seen = await without({ date: day(0), timeSlot: '11:00 AM', patientName: 'Hanna Third' });
+  ok(await vitals(seen), 201);
+  assert.equal((await decide(seen, true)).status, 409);
+  assert.equal((await appointments()).find(x => x.appointmentId === seen.appointmentId).patientId, seen.patientId);
+});
+
+test('codes are limited, for one phone and for one place', async () => {
+  const p = await register();
+  await askCode(p.phone);
+  await codeFor(p.phone);
+  await askCode(p.phone);
+  await new Promise(r => setTimeout(r, 400));
+  assert.equal(textsTo(p.phone).length, 1, 'not two texts within half a minute');
+  let status = 200;
+  for (let i = 0; i < 25 && status === 200; i++) ({ status } = await call(null, 'POST', '/public/returning/code', { who: 'nobody' }));
+  assert.equal(status, 429);
+});
+
+test('the card is counted in calendar months', () => {
+  const { addMonths } = load('../dist/services/card.js');
+  assert.deepEqual([addMonths('2026-12-31', 2), addMonths('2027-12-30', 2), addMonths('2026-10-31', 2), addMonths('2026-11-15', 2)], ['2027-02-28', '2028-02-29', '2026-12-31', '2027-01-15']);
 });
 
 test('the public page cannot write its own text into the SMS', async () => {

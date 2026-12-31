@@ -154,3 +154,20 @@ test('two people pressing at once make one link, and two cash payments at once c
   const results = (await Promise.all([cash(c.id, PRICE), cash(c.id, PRICE), cash(c.id, PRICE)])).map(r => r.status).sort();
   assert.deepEqual(results, [200, 409, 409]);
 });
+
+test('more lab tests close the open Chapa link, and a bill just paid with Chapa is not changed', async () => {
+  const more = (b, testName) => call('doctor', 'POST', '/laboratory/orders', { visitId: b.visitId, patientId: b.patientId, tests: [{ testName, price: 100 }] });
+  const b = await labBill();
+  const link = ok(await start(b.id, PRICE), 201);
+  const ref = link.txRef || link.payment?.txRef;
+  assert.equal(ok(await more(b, 'Widal')).orderId, b.order.orderId);
+  assert.ok(cancelled.has(ref), 'the old amount can no longer be paid');
+  assert.equal((await b.find()).patientAmount, PRICE + 100);
+
+  const c = await labBill();
+  const paidLink = ok(await start(c.id, PRICE), 201);
+  paid[paidLink.txRef || paidLink.payment?.txRef] = {};
+  const own = ok(await more(c, 'Widal'), 201);
+  assert.notEqual(own.orderId, c.order.orderId);
+  assert.equal((await c.find()).patientAmount, PRICE);
+});

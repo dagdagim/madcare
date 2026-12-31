@@ -74,21 +74,27 @@ export const TestsTab: React.FC<Props> = ({ patient, visit, labOrders, radiology
   const [indication, setIndication] = useState('');
   const [sending, setSending] = useState(false);
 
-  const tests = LAB_TESTS.filter(t => picked.includes(t.testName) && fits(t, sex));
+  /** The unfinished order that already has this test. The same test is not ordered, or paid for, twice. */
+  const orderWith = (name: string) => labOrders.find(o => o.orderStatus !== 'COMPLETED' && o.tests.some(t => t.testName.toLowerCase() === name.toLowerCase()));
+  const canPick = (name: string) => suits(name) && !orderWith(name);
+  const unpaid = labOrders.find(o => o.orderStatus === 'ORDERED' && o.paymentStatus === 'UNPAID');
+  const tests = LAB_TESTS.filter(t => picked.includes(t.testName) && canPick(t.testName));
   const total = tests.reduce((sum, t) => sum + t.price, 0);
   const done = [...labOrders, ...radiologyOrders].filter(o => o.orderStatus === 'COMPLETED');
   const waiting = [...labOrders, ...radiologyOrders].filter(o => o.orderStatus !== 'COMPLETED');
   const visible = LAB_TESTS.filter(t => `${t.testName} ${t.category} ${t.sample}`.toLowerCase().includes(filter.trim().toLowerCase()));
 
-  const send = async (work: () => Promise<any>, message: string, clear: () => void) => {
+  const send = async (work: () => Promise<any>, message: string | ((reply: any) => string), clear: () => void) => {
     setSending(true);
     try {
-      await work();
+      const reply = await work();
       clear();
-      notify.success(message);
+      notify.success(typeof message === 'string' ? message : message(reply));
       await onChange();
     } catch (err) {
       notify.error(errorText(err, 'The order was not sent.'));
+      // Someone else ordered meanwhile: show what is already there.
+      if ((err as any)?.response?.status === 409) await onChange().catch(() => undefined);
     } finally {
       setSending(false);
     }
@@ -99,7 +105,7 @@ export const TestsTab: React.FC<Props> = ({ patient, visit, labOrders, radiology
       visitId: visit.visitId, patientId: visit.patientId, patientName: visit.patientName, priority, suspectedDisease: reason || diagnosis, comments: labNote,
       sampleType: [...new Set(tests.map(t => t.sample))].join(', '), tests: tests.map(t => ({ testName: t.testName, price: t.price, status: 'PENDING' }))
     }),
-    'Sent to the lab. The patient pays at reception first.', () => { setPicked([]); setLabNote(''); setReason(''); setPriority('Normal'); });
+    reply => (reply.status === 200 ? `Added to ${reply.data.orderId}. The patient has one bill for all of it.` : 'Sent to the lab. The patient pays at reception first.'), () => { setPicked([]); setLabNote(''); setReason(''); setPriority('Normal'); });
 
   const chosen = SCANS.find(s => s.modality === modality && s.name === scan);
   const sendScan = () => send(
@@ -130,16 +136,22 @@ export const TestsTab: React.FC<Props> = ({ patient, visit, labOrders, radiology
           </div>
           <div>
             <p className="label">Add a common group</p>
-            <div className="flex flex-wrap gap-2">{LAB_PANELS.map(p => <button key={p.name} className="btn btn-sm btn-quiet" disabled={!p.tests.every(suits)} onClick={() => setPicked(list => [...new Set([...list, ...p.tests])])}>{p.name}</button>)}</div>
+            <div className="flex flex-wrap gap-2">{LAB_PANELS.map(p => <button key={p.name} className="btn btn-sm btn-quiet" disabled={!p.tests.every(suits) || !p.tests.some(canPick)} onClick={() => setPicked(list => [...new Set([...list, ...p.tests.filter(canPick)])])}>{p.name}</button>)}</div>
           </div>
           <fieldset className="grid sm:grid-cols-2 gap-x-4 max-h-72 overflow-y-auto border border-border-gray rounded-xl p-2">
             <legend className="sr-only">Lab tests</legend>
-            {visible.map(t => (
-              <label key={t.testName} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sm ${fits(t, sex) ? 'hover:bg-soft-gray' : 'text-muted-navy'}`}>
-                <input type="checkbox" className="w-4 h-4 accent-brand-600 shrink-0" disabled={!fits(t, sex)} checked={picked.includes(t.testName) && fits(t, sex)} onChange={e => setPicked(list => (e.target.checked ? [...list, t.testName] : list.filter(n => n !== t.testName)))} />
-                <span className="flex-1">{t.testName}{!fits(t, sex) && <span className="block text-xs">Not for a {sex.toLowerCase()} patient</span>}</span><span className="hint tabular">{t.price}</span>
-              </label>
-            ))}
+            {visible.map(t => {
+              const already = orderWith(t.testName), free = canPick(t.testName);
+              return (
+                <label key={t.testName} className={`flex items-center gap-2.5 px-2 py-1.5 rounded-lg text-sm ${free ? 'hover:bg-soft-gray' : 'text-muted-navy'}`}>
+                  <input type="checkbox" className="w-4 h-4 accent-brand-600 shrink-0" disabled={!free} checked={picked.includes(t.testName) && free} onChange={e => setPicked(list => (e.target.checked ? [...list, t.testName] : list.filter(n => n !== t.testName)))} />
+                  <span className="flex-1">{t.testName}
+                    {!fits(t, sex) && <span className="block text-xs">Not for a {sex.toLowerCase()} patient</span>}
+                    {already && <span className="block text-xs font-semibold">Already ordered, {already.paymentStatus === 'UNPAID' ? 'waiting for payment' : 'waiting for the result'}</span>}
+                  </span><span className="hint tabular">{t.price}</span>
+                </label>
+              );
+            })}
             {!visible.length && <p className="p-3 text-sm text-muted-navy">No test matches “{filter}”.</p>}
           </fieldset>
           {[...LAB_TESTS, ...SCANS].some(t => !fits(t, sex)) && <p className="text-sm">This patient is recorded as <strong>{sex.toLowerCase()}</strong>, so pregnancy tests and scans are off. <button type="button" className="font-bold text-brand-700 underline" onClick={onCorrect}>Correct the sex if this is wrong</button></p>}
@@ -150,7 +162,7 @@ export const TestsTab: React.FC<Props> = ({ patient, visit, labOrders, radiology
             <label><span className="label">Note to the lab</span><input className="field" value={labNote} placeholder="Fasting, on antibiotics…" onChange={e => setLabNote(e.target.value)} /></label>
           </div>
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <p className="text-sm">{tests.length ? <><strong>{tests.length} test{tests.length > 1 ? 's' : ''}</strong>, {total} ETB</> : <span className="text-muted-navy">No tests chosen</span>}</p>
+            <p className="text-sm">{tests.length ? <><strong>{tests.length} test{tests.length > 1 ? 's' : ''}</strong>, {total} ETB{unpaid && <span className="block text-muted-navy">Will be added to {unpaid.orderId}, which is not paid yet, so the patient gets one bill.</span>}</> : <span className="text-muted-navy">No tests chosen</span>}</p>
             <button className="btn btn-primary" disabled={!tests.length || sending} aria-busy={sending} onClick={sendLab}>Send to lab</button>
           </div>
         </section>

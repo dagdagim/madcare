@@ -21,6 +21,8 @@ export const oneOf = (values: unknown[]) => new Op((c, cast) => {
 export const before = (value: unknown) => new Op((c, cast) => lt(c, cast(value)));
 export const atLeast = (value: unknown) => new Op((c, cast) => gte(c, cast(value)));
 export const between = (from: Date, to: Date) => new Op((c, cast) => and(gte(c, cast(from)), lt(c, cast(to))));
+/** Phone numbers are written with and without spaces, so only the digits are compared. */
+export const endsWithDigits = (digits: string) => new Op(c => sql`regexp_replace(${c}, '\\D', '', 'g') like ${`%${digits}`}`);
 export const contains = (value: string) => new Op(c => ilike(c, `%${value.replace(/[\\%_]/g, '\\$&')}%`));
 /** Changes worked out by the database, so two people saving at once do not undo each other. */
 export const plus = (amount: number) => new Op(c => sql`${c} + ${amount}`);

@@ -59,12 +59,12 @@ const mobileNumber = (phone) => {
     return /^[79]\d{8}$/.test(local) ? `+251${local}` : null;
 };
 exports.mobileNumber = mobileNumber;
-const sendSms = async (message) => {
+const sendSms = async (message, logAs) => {
     const status = (0, exports.smsStatus)();
     if (!status.ready)
         throw new Error('SMS is not set up.');
     const to = (0, exports.mobileNumber)(message.to);
-    const log = { ...message, to: to || message.to, provider: status.provider, createdAt: new Date() };
+    const log = { ...message, text: logAs ?? message.text, to: to || message.to, provider: status.provider, createdAt: new Date() };
     try {
         if (!to)
             throw new Error('This is not an Ethiopian mobile number.');

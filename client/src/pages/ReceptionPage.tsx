@@ -3,8 +3,9 @@ import { useSearchParams } from 'react-router-dom';
 import { AlertTriangle, IdCard, Search, UserPlus } from 'lucide-react';
 import { checkInApi, missedAppointmentApi, createInvoiceApi, createPatientApi, createVisitApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi, savePatientDetailsApi } from '../services/api';
 import { SexPicker } from '../components/SexPicker';
-import { Appointment, Invoice, Patient, Visit } from '../types';
+import { Appointment, ICard, Invoice, Patient, Visit } from '../types';
 import { StatusBadge } from '../components/StatusBadge';
+import { SamePersonDialog } from '../components/SamePersonDialog';
 import { PatientNumberDialog } from '../components/PatientNumberDialog';
 import { balanceOf, PaymentDialog, Receipt } from '../components/PaymentDialog';
 import { Modal } from '../components/Modal';
@@ -40,7 +41,7 @@ export const ReceptionPage: React.FC = () => {
   const [query, setQuery] = useState(searched);
   const [patients, setPatients] = useState<Patient[]>([]);
   const [searching, setSearching] = useState(true);
-  const [file, setFile] = useState<{ patient: Patient; visits: Visit[] } | null>(null);
+  const [file, setFile] = useState<{ patient: Patient; visits: Visit[]; card: ICard | null } | null>(null);
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [invoices, setInvoices] = useState<Invoice[]>([]);
   const [billQuery, setBillQuery] = useState('');
@@ -51,6 +52,8 @@ export const ReceptionPage: React.FC = () => {
   const [receipt, setReceipt] = useState<Invoice | null>(null);
   // The booking whose patient stands at the desk while the fee is being paid.
   const [arriving, setArriving] = useState<Appointment | null>(null);
+  // Booked online without a code, and an older file may be theirs.
+  const [comparing, setComparing] = useState<Appointment | null>(null);
   const [missed, setMissed] = useState<Appointment | null>(null);
   // "Remove" appears when the appointment time has passed, also on a page that stays open.
   const [now, setNow] = useState(Date.now);
@@ -58,7 +61,7 @@ export const ReceptionPage: React.FC = () => {
   const [dialog, setDialog] = useState<'' | 'patient' | 'visit' | 'emergency'>('');
   const [form, setForm] = useState(NEW_PATIENT);
   const [emergency, setEmergency] = useState(EMERGENCY);
-  const [visitForm, setVisitForm] = useState({ department: DEPARTMENTS[0], reason: '' });
+  const [visitForm, setVisitForm] = useState({ department: DEPARTMENTS[0], reason: '', takeFee: true });
   const [duplicate, setDuplicate] = useState<Patient | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -187,10 +190,14 @@ export const ReceptionPage: React.FC = () => {
     e.preventDefault();
     run(async () => {
       const { data } = await createVisitApi({ patientId: file!.patient.patientId, visitType: 'Outpatient', department: visitForm.department, reasonForVisit: visitForm.reason.trim() });
+      const { patient } = file!;
       setDialog('');
-      setVisitForm({ department: DEPARTMENTS[0], reason: '' });
+      setVisitForm({ department: DEPARTMENTS[0], reason: '', takeFee: true });
       notify.success(`Visit started. Token ${data.queueToken}, now on the triage list.`, data.queueToken);
-      await openFile(data.patientId);
+      // The same order as for a new patient: first the number, then the card fee.
+      const bill = !cardValid && visitForm.takeFee ? await cardBill(patient) : undefined;
+      await Promise.all([openFile(data.patientId), loadDesk()]);
+      setGiving({ patient, bill });
     }, 'The visit was not started.');
   };
 
@@ -199,7 +206,8 @@ export const ReceptionPage: React.FC = () => {
   const letIn = (a: Appointment) => run(async () => {
     const { data } = await checkInApi(a.appointmentId);
     notify.success(`${a.patientName} is on the triage list. Token ${data.queueToken}.`, data.queueToken);
-    await loadDesk();
+    const [{ data: found }] = await Promise.all([getPatientByIdApi(data.patientId), loadDesk()]);
+    setGiving({ patient: found.patient });
   }, 'The patient was not checked in.');
   const removeMissed = (a: Appointment) => run(async () => {
     await missedAppointmentApi(a.appointmentId);
@@ -214,9 +222,20 @@ export const ReceptionPage: React.FC = () => {
     setTab('patients');
     setQuery(a.patientId);
     search(a.patientId);
-    setVisitForm({ department: DEPARTMENTS.includes(a.department) ? a.department : DEPARTMENTS[0], reason: a.reason });
-    notify.success('No card fee is owed. Start the visit from the patient’s file.');
+    setVisitForm({ department: DEPARTMENTS.includes(a.department) ? a.department : DEPARTMENTS[0], reason: a.reason, takeFee: true });
+    notify.success('Start the visit from the patient’s file.');
   };
+  const cardValid = !!file?.card && localToday() <= file.card.until;
+  /** The open card bill of this patient, or a new one, so the fee is never asked twice. */
+  const cardBill = async (patient: Patient) => unpaid.find(i => i.patientId === patient.patientId && i.items.some(x => x.category === 'Registration')) || (await createInvoiceApi({
+    patientId: patient.patientId, patientName: patient.fullName, paidAmount: 0, paymentStatus: 'UNPAID',
+    items: [{ description: 'Registration and card fee', category: 'Registration', quantity: 1, unitPrice: CARD_FEE, totalPrice: CARD_FEE }]
+  })).data;
+  const takeCardFee = () => run(async () => {
+    const bill = await cardBill(file!.patient);
+    await loadDesk();
+    setPaying(bill);
+  }, 'The card fee was not billed.');
   const bq = billQuery.trim().toLowerCase();
   const bills = (showPaid ? invoices : unpaid).filter(i => !bq || `${i.patientName} ${i.patientId} ${i.invoiceId}`.toLowerCase().includes(bq));
   const fileBills = unpaid.filter(i => i.patientId === openId);
@@ -269,6 +288,10 @@ export const ReceptionPage: React.FC = () => {
                 <dl className="grid sm:grid-cols-2 xl:grid-cols-4 gap-3 text-sm">
                   {[['Phone', file.patient.phone], ['Emergency contact', [file.patient.emergencyContactName, file.patient.emergencyContactPhone].filter(x => x && x !== 'N/A').join(', ')], ['Allergies', known(file.patient.allergies).join(', ')], ['Insurance', [file.patient.insuranceProvider, file.patient.insurancePolicyNumber].filter(Boolean).join(', ')]].map(([k, v]) => <div key={k}><dt className="hint">{k}</dt><dd className={`font-semibold ${k === 'Allergies' && v ? 'text-rose-800' : ''}`}>{v || 'Not recorded'}</dd></div>)}
                 </dl>
+                <div className="border-t border-border-gray pt-4 flex flex-wrap items-center justify-between gap-3 text-sm">
+                  <p><strong>{cardValid ? `Card valid until ${niceDate(file.card!.until)}` : file.card ? `Card ran out on ${niceDate(file.card.until)}` : 'No card fee paid yet'}</strong><span className="block hint">{file.card ? `Fee paid on ${niceDate(file.card.paidOn)}. ` : ''}{cardValid ? 'Nothing to pay for the card.' : `The ${CARD_FEE} ETB card fee is due and covers two months.`}</span></p>
+                  {!cardValid && !fileBills.some(i => i.items.some(x => x.category === 'Registration')) && <button className="btn btn-sm btn-quiet" disabled={busy} onClick={takeCardFee}>Take card fee</button>}
+                </div>
                 {current && <div className="border-t border-border-gray pt-4 space-y-3"><p className="text-sm flex flex-wrap items-center gap-2"><strong>Open visit, token {current.queueToken}</strong><StatusBadge status={current.status} /></p><CarePathway status={current.status} /></div>}
               </section>
               {fileBills.length > 0 && <section className="card px-4 md:px-5 pt-4"><h3 className="font-bold">Bills to pay</h3><ul className="divide-y divide-border-gray">{fileBills.map(billRow)}</ul></section>}
@@ -285,9 +308,11 @@ export const ReceptionPage: React.FC = () => {
           {arrivals.map(a => <li key={a.appointmentId} className="py-3 flex flex-wrap items-center justify-between gap-3 text-sm">
             <span className="flex-1 basis-60"><strong>{a.patientName}</strong><span className="block text-muted-navy">{a.reason}, {a.doctorName}</span></span>
             <span className={a.date === localToday() ? 'font-bold text-brand-700' : ''}>{a.date === localToday() ? 'Today' : niceDate(a.date)}, {a.timeSlot}</span>
-            {a.visitId && !feeOwed(a, invoices) && <StatusBadge status="PAID" />}
+            {a.returning && <span className="hint">Been here before</span>}
+            {a.cardUntil ? <span className="text-green-800 font-semibold">No fee, card valid until {niceDate(a.cardUntil)}</span> : a.visitId && !feeOwed(a, invoices) && <StatusBadge status="PAID" />}
             <span className="flex gap-2">{appointmentTime(a) < now && <button className="btn btn-sm btn-quiet" disabled={busy} aria-label={`Remove ${a.patientName}`} onClick={() => setMissed(a)}>Remove</button>}
-              <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => checkIn(a)}>Check in</button></span></li>)}
+              {a.possiblePatientId ? <button className="btn btn-sm btn-primary" aria-label={`Compare files for ${a.patientName}`} onClick={() => setComparing(a)}>Compare files</button> : <button className="btn btn-sm btn-primary" disabled={busy} onClick={() => checkIn(a)}>Check in</button>}</span>
+              {a.possiblePatientId && <p className="basis-full text-amber-900 bg-amber-50 rounded-lg px-3 py-2">May already have a file here. Compare the two files before you check them in.</p>}</li>)}
           {!arrivals.length && <li className="py-10 text-center text-sm text-muted-navy">No booked appointments are waiting.</li>}
         </ul></section>
       )}
@@ -354,16 +379,19 @@ export const ReceptionPage: React.FC = () => {
             {current && <p className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900">This patient already has an open visit, token {current.queueToken}. Start another only if this is a separate problem.</p>}
             <label className="block"><span className="label">Department</span><select className="field" value={visitForm.department} onChange={e => setVisitForm({ ...visitForm, department: e.target.value })}>{DEPARTMENTS.map(d => <option key={d}>{d}</option>)}</select></label>
             <label className="block"><span className="label">Reason for the visit</span><textarea required rows={2} className="field" value={visitForm.reason} onChange={e => setVisitForm({ ...visitForm, reason: e.target.value })} /></label>
+            {cardValid ? <p className="text-sm text-green-800 font-semibold">Card valid until {niceDate(file.card!.until)}. No card fee.</p>
+              : <label className="flex gap-3 text-sm"><input type="checkbox" className="w-5 h-5 mt-0.5 accent-brand-600 shrink-0" checked={visitForm.takeFee} onChange={e => setVisitForm({ ...visitForm, takeFee: e.target.checked })} /><span><strong className="block">Take the {CARD_FEE} ETB card fee</strong><span className="hint">{file.card ? `The card ran out on ${niceDate(file.card.until)}. It is paid again after two months.` : 'No card fee is paid yet. It covers two months.'}</span></span></label>}
           </form>
         </Modal>
       )}
+      {comparing && <SamePersonDialog appointment={comparing} onClose={() => setComparing(null)} onDone={() => { setComparing(null); loadDesk(); search(query); }} />}
       {missed && (
         <Modal title="Did the patient not come?" onClose={() => setMissed(null)} footer={<><button className="btn btn-quiet" onClick={() => setMissed(null)}>Keep on the list</button><button className="btn btn-primary" disabled={busy} aria-busy={busy} onClick={() => removeMissed(missed)}>Remove from the list</button></>}>
           <p className="text-sm"><strong>{missed.patientName}</strong>, {niceDate(missed.date)}, {missed.timeSlot}</p>
           <p className="text-sm mt-2">The booking is marked “Did not come” and leaves reception and triage. Nothing is deleted. If they come later, check them in under Appointments.</p>
         </Modal>
       )}
-      {giving && <PatientNumberDialog patient={giving.patient} onClose={() => { if (giving.bill) setPaying(giving.bill); setGiving(null); }} />}
+      {giving && !receipt && <PatientNumberDialog patient={giving.patient} onClose={() => { if (giving.bill) setPaying(giving.bill); setGiving(null); }} />}
       {paying && <PaymentDialog invoice={paying} onClose={() => { setPaying(null); setArriving(null); }} onPaid={paid => { setPaying(null); setReceipt(paid); if (arriving && paid.paymentStatus === 'PAID') letIn(arriving); else loadDesk(); setArriving(null); if (openId) openFile(openId); }} />}
       {receipt && <Receipt invoice={receipt} onClose={() => setReceipt(null)} />}
     </div>

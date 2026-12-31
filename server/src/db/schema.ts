@@ -51,6 +51,8 @@ export const patients = pgTable('patients', {
   emergencyContactName: text().notNull().default('N/A'),
   emergencyContactPhone: text().notNull().default('N/A'),
   nationalId: text(),
+  /** This file was opened twice for one person. Its number is never given to anyone else and leads to the file named here. */
+  mergedInto: text(),
   bloodGroup: text().notNull().default('Unknown'),
   /** Set when our own lab tested the group. After that only a doctor or the lab can change it. */
   bloodGroupConfirmedAt: moment(),
@@ -298,6 +300,12 @@ export const appointments = pgTable('appointments', {
   timeSlot: text().notNull(),
   reason: text().notNull(),
   status: text().notNull().default('Scheduled'),
+  /** Booked online by someone who proved with a code that this is their file. */
+  returning: boolean(),
+  /** No fee was asked, because the card is paid until this day. */
+  cardUntil: text(),
+  /** Booked online without a code, and this older file may be the same person. Reception decides. */
+  possiblePatientId: text().references(() => patients.patientId),
   reminderStatus: text(),
   reminderAt: moment(),
   reminderAttempts: doublePrecision(),

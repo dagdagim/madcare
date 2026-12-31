@@ -75,11 +75,11 @@ export const mobileNumber = (phone: string): string | null => {
   return /^[79]\d{8}$/.test(local) ? `+251${local}` : null;
 };
 
-export const sendSms = async (message: { to: string; text: string; purpose: string; patientId?: string; appointmentId?: string }) => {
+export const sendSms = async (message: { to: string; text: string; purpose: string; patientId?: string; appointmentId?: string }, logAs?: string) => {
   const status = smsStatus();
   if (!status.ready) throw new Error('SMS is not set up.');
   const to = mobileNumber(message.to);
-  const log = { ...message, to: to || message.to, provider: status.provider, createdAt: new Date() };
+  const log = { ...message, text: logAs ?? message.text, to: to || message.to, provider: status.provider, createdAt: new Date() };
   try {
     if (!to) throw new Error('This is not an Ethiopian mobile number.');
     await PROVIDERS[status.provider].send(to, message.text);

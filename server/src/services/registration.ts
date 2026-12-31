@@ -8,7 +8,7 @@ export const AWAITING_PAYMENT = 'Awaiting payment';
 /** The patient did not come. The booking and its visit are kept, but they leave every list of people who wait. */
 export const NO_SHOW = 'No-show';
 export const CLOSED_VISIT = ['DISCHARGED', 'NO_SHOW'];
-const NOT_SEEN = ['WAITING_REGISTRATION_PAYMENT', 'REGISTERED', 'WAITING_TRIAGE'];
+export const NOT_SEEN = ['WAITING_REGISTRATION_PAYMENT', 'REGISTERED', 'WAITING_TRIAGE'];
 const DAYS_TO_COME = 2;
 
 export const isSlot = (value: unknown): value is string => typeof value === 'string' && /^(0?[1-9]|1[0-2]):[0-5]\d (AM|PM)$/.test(value);
@@ -44,22 +44,26 @@ const settle = async (visit: any, appointment: any) => {
   else await repos.visits.updateOne({ visitId: visit.visitId, status: 'WAITING_REGISTRATION_PAYMENT' }, { status: 'REGISTERED' });
 };
 
+/** An online booking becomes real only here: when its fee is paid, or at once when the card is still valid. Null when it was confirmed or given up before. */
+export const confirmOnline = async (appointmentId: string, invoiceId?: string) => {
+  const confirmed = await repos.appointments.updateOne({ appointmentId, status: AWAITING_PAYMENT }, { status: 'Scheduled' });
+  if (!confirmed) return null;
+  const visit = await createNumbered(repos.visits, 'visitId', 'VIS', 8915, (visitId: string) => ({
+    patientId: confirmed.patientId, patientName: confirmed.patientName, visitType: 'Appointment', department: confirmed.department, reasonForVisit: confirmed.reason,
+    queueToken: `A-${visitId.slice(-3)}`, status: 'WAITING_REGISTRATION_PAYMENT', registrationDate: new Date()
+  }));
+  await repos.appointments.updateOne({ appointmentId }, { visitId: visit.visitId });
+  if (invoiceId) await repos.invoices.updateOne({ invoiceId }, { visitId: visit.visitId });
+  await settle(visit, confirmed);
+  emitEvent('appointment-booked', { appointment: confirmed, message: `New online appointment: ${confirmed.patientName} (${confirmed.department}) on ${confirmed.date}, ${invoiceId ? 'fee paid' : 'card still valid'}` });
+  return { ...confirmed, visitId: visit.visitId };
+};
+
 /** After the registration fee: today's patients join the triage list, later ones are kept until their day. Returns the booking that was paid. */
 export const registrationPaid = async (invoice: { invoiceId: string; orderId?: string; visitId?: string; patientId: string; patientName: string }) => {
   const today = localDate();
-  // An online booking becomes real only now.
-  const confirmed = invoice.orderId ? await repos.appointments.updateOne({ appointmentId: invoice.orderId, status: AWAITING_PAYMENT }, { status: 'Scheduled' }) : null;
-  if (confirmed) {
-    const visit = await createNumbered(repos.visits, 'visitId', 'VIS', 8915, (visitId: string) => ({
-      patientId: confirmed.patientId, patientName: confirmed.patientName, visitType: 'Appointment', department: confirmed.department, reasonForVisit: confirmed.reason,
-      queueToken: `A-${visitId.slice(-3)}`, status: 'WAITING_REGISTRATION_PAYMENT', registrationDate: new Date()
-    }));
-    await repos.appointments.updateOne({ appointmentId: confirmed.appointmentId }, { visitId: visit.visitId });
-    await repos.invoices.updateOne({ invoiceId: invoice.invoiceId }, { visitId: visit.visitId });
-    await settle(visit, confirmed);
-    emitEvent('appointment-booked', { appointment: confirmed, message: `New online appointment: ${confirmed.patientName} (${confirmed.department}) on ${confirmed.date}, fee paid` });
-    return confirmed;
-  }
+  const confirmed = invoice.orderId ? await confirmOnline(invoice.orderId, invoice.invoiceId) : null;
+  if (confirmed) return confirmed;
   const appointment = invoice.visitId ? await repos.appointments.findOne({ visitId: invoice.visitId }) : null;
   if (appointment) {
     const visit = await repos.visits.findOne({ visitId: invoice.visitId, status: 'WAITING_REGISTRATION_PAYMENT' });

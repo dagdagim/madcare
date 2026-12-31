@@ -49,6 +49,8 @@ exports.patients = (0, pg_core_1.pgTable)('patients', {
     emergencyContactName: (0, pg_core_1.text)().notNull().default('N/A'),
     emergencyContactPhone: (0, pg_core_1.text)().notNull().default('N/A'),
     nationalId: (0, pg_core_1.text)(),
+    /** This file was opened twice for one person. Its number is never given to anyone else and leads to the file named here. */
+    mergedInto: (0, pg_core_1.text)(),
     bloodGroup: (0, pg_core_1.text)().notNull().default('Unknown'),
     /** Set when our own lab tested the group. After that only a doctor or the lab can change it. */
     bloodGroupConfirmedAt: moment(),
@@ -285,6 +287,12 @@ exports.appointments = (0, pg_core_1.pgTable)('appointments', {
     timeSlot: (0, pg_core_1.text)().notNull(),
     reason: (0, pg_core_1.text)().notNull(),
     status: (0, pg_core_1.text)().notNull().default('Scheduled'),
+    /** Booked online by someone who proved with a code that this is their file. */
+    returning: (0, pg_core_1.boolean)(),
+    /** No fee was asked, because the card is paid until this day. */
+    cardUntil: (0, pg_core_1.text)(),
+    /** Booked online without a code, and this older file may be the same person. Reception decides. */
+    possiblePatientId: (0, pg_core_1.text)().references(() => exports.patients.patientId),
     reminderStatus: (0, pg_core_1.text)(),
     reminderAt: moment(),
     reminderAttempts: (0, pg_core_1.doublePrecision)(),

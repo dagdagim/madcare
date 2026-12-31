@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { CalendarPlus, MessageSquareText } from 'lucide-react';
-import { checkInApi, createAppointmentApi, getAppointmentsApi, getInvoicesApi, getPatientsApi } from '../services/api';
-import { Appointment, IBookedWithFee, Invoice, Patient } from '../types';
+import { checkInApi, createAppointmentApi, getAppointmentsApi, getInvoicesApi, getPatientByIdApi, getPatientsApi } from '../services/api';
+import { Appointment, IBookedWithFee, ICard, Invoice, Patient } from '../types';
 import { useSocket } from '../context/SocketContext';
 import { useAuth } from '../context/AuthContext';
 import { Combobox } from '../components/Combobox';
@@ -42,6 +42,7 @@ export const AppointmentsPage: React.FC = () => {
   const [receipt, setReceipt] = useState<Invoice | null>(null);
   const takesMoney = ['receptionist', 'cashier', 'accountant', 'admin', 'super_admin'].includes(user?.role || '');
   const [askFee, setAskFee] = useState(takesMoney);
+  const [card, setCard] = useState<ICard | null>(null);
   const [asked, setAsked] = useState<IBookedWithFee | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -70,6 +71,17 @@ export const AppointmentsPage: React.FC = () => {
     const t = setTimeout(() => getPatientsApi(patientQuery.trim()).then(r => !stale && setMatches(r.data.slice(0, 7))).catch(() => !stale && setMatches([])), 250);
     return () => { stale = true; clearTimeout(t); };
   }, [patientQuery]);
+
+  useEffect(() => {
+    setCard(null);
+    if (!patient) return;
+    let stale = false;
+    getPatientByIdApi(patient.patientId).then(r => !stale && setCard(r.data.card), () => undefined);
+    return () => { stale = true; };
+  }, [patient]);
+  // The card must still be valid on the day of the visit. The desk can decide otherwise.
+  const cardValid = !!card && (form.date || today()) <= card.until;
+  useEffect(() => setAskFee(takesMoney && !cardValid), [takesMoney, cardValid]);
 
   const taken = appointments.filter(a => a.date === form.date && a.doctorName === form.doctorName && form.doctorName && !['Cancelled', 'No-show'].includes(a.status)).map(a => a.timeSlot);
   const book = async (e: React.FormEvent) => {
@@ -147,7 +159,7 @@ export const AppointmentsPage: React.FC = () => {
               <label><span className="label">Time</span><select required className="field" value={form.timeSlot} onChange={e => setForm({ ...form, timeSlot: e.target.value })}><option value="">Choose…</option>{TIMES.map(t => <option key={t} value={t} disabled={taken.includes(t)}>{t}{taken.includes(t) ? ', taken' : ''}</option>)}</select></label>
             </div>
             <label className="block"><span className="label">Reason</span><input required className="field" value={form.reason} onChange={e => setForm({ ...form, reason: e.target.value })} /></label>
-            {takesMoney && <label className="flex gap-3 text-sm"><input type="checkbox" className="w-5 h-5 mt-0.5 accent-brand-600 shrink-0" checked={askFee} onChange={e => setAskFee(e.target.checked)} /><span><strong className="block">Ask for the 100 ETB registration fee</strong><span className="hint">The patient scans a Chapa code, or pays in cash. Untick it for a follow-up without a fee.</span></span></label>}
+            {takesMoney && <label className="flex gap-3 text-sm"><input type="checkbox" className="w-5 h-5 mt-0.5 accent-brand-600 shrink-0" checked={askFee} onChange={e => setAskFee(e.target.checked)} /><span><strong className="block">Ask for the 100 ETB card fee</strong><span className="hint">{cardValid ? `Not needed: the card is valid until ${niceDate(card!.until)}.` : card ? `The card is valid until ${niceDate(card.until)}, so the fee is due for this day.` : 'It covers two months. The patient scans a Chapa code, or pays in cash.'}</span></span></label>}
           </form>
         </Modal>
       )}
