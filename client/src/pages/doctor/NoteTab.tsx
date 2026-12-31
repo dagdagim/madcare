@@ -1,10 +1,42 @@
 import React, { useId, useState } from 'react';
-import { X } from 'lucide-react';
+import { Copy, Undo2, X } from 'lucide-react';
 import { DIAGNOSES } from '../../clinical/catalog';
 import { Combobox } from '../../components/Combobox';
+import { Consultation, PatientChart } from '../../types';
+import { niceDate } from '../../clinical/hospitalDay';
 import { NoteDraft } from './Chart';
 
-interface Props { draft: NoteDraft; edit: (changes: Partial<NoteDraft>) => void; readOnly: boolean }
+type Kept = 'historyOfPresentIllness' | 'physicalExam';
+interface Earlier { text: string; date: string; doctor: string }
+interface Props { draft: NoteDraft; edit: (changes: Partial<NoteDraft>) => void; readOnly: boolean; chart: PatientChart; visitId: string }
+
+/** What was written the last time, from the newest earlier visit where this box was filled in. */
+const lastWritten = (chart: PatientChart, visitId: string, field: Kept): Earlier | null => {
+  const now = new Date(chart.visits.find(v => v.visitId === visitId)?.registrationDate || Date.now()).getTime();
+  const [found] = chart.notes
+    .map((note: Consultation) => ({ note, date: chart.visits.find(v => v.visitId === note.visitId)?.registrationDate || note.createdAt }))
+    .filter(x => x.note.visitId !== visitId && x.note[field]?.trim() && new Date(x.date).getTime() < now)
+    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime());
+  return found ? { text: found.note[field].trim(), date: niceDate(found.date), doctor: found.note.doctorName } : null;
+};
+
+/** Shows the older text beside the box. It is copied only when the doctor asks, and keeps its date so it is never taken for today's findings. */
+const LastTime: React.FC<{ what: string; earlier: Earlier | null; value: string; onChange: (v: string) => void }> = ({ what, earlier, value, onChange }) => {
+  if (!earlier) return null;
+  const copy = /^From \d[^\n]*$/.test(earlier.text) ? earlier.text : `From ${earlier.date}: ${earlier.text}`;
+  const copied = value.includes(copy);
+  return (
+    <section className="mt-2 rounded-xl border border-border-gray bg-soft-gray p-3 text-sm" aria-label={`${what} from ${earlier.date}`}>
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-2">
+        <p className="text-xs text-muted-navy"><strong>{earlier.date}</strong>, {earlier.doctor}</p>
+        {copied
+          ? <button type="button" className="btn btn-sm btn-quiet" onClick={() => onChange(value.replace(copy, '').trim())}><Undo2 className="w-4 h-4" />Take out again</button>
+          : <button type="button" className="btn btn-sm btn-quiet" aria-label={`Copy ${what.toLowerCase()} from last visit`} onClick={() => onChange([value.trim(), copy].filter(Boolean).join('\n'))}><Copy className="w-4 h-4" />Copy from last visit</button>}
+      </div>
+      <p className="mt-1.5 max-h-32 overflow-y-auto whitespace-pre-line break-words" tabIndex={0}>{earlier.text}</p>
+    </section>
+  );
+};
 
 export const TextArea: React.FC<{ label: string; hint?: string; value: string; rows?: number; readOnly?: boolean; onChange: (v: string) => void }> = ({ label, hint, value, rows = 3, readOnly, onChange }) => {
   const id = useId();
@@ -16,7 +48,7 @@ export const TextArea: React.FC<{ label: string; hint?: string; value: string; r
   );
 };
 
-export const NoteTab: React.FC<Props> = ({ draft, edit, readOnly }) => {
+export const NoteTab: React.FC<Props> = ({ draft, edit, readOnly, chart, visitId }) => {
   const [search, setSearch] = useState('');
   const q = search.trim().toLowerCase();
   const matches = q ? DIAGNOSES.filter(d => `${d.name} ${d.code}`.toLowerCase().includes(q)).slice(0, 8) : [];
@@ -42,8 +74,14 @@ export const NoteTab: React.FC<Props> = ({ draft, edit, readOnly }) => {
     <div className="card p-4 md:p-5 space-y-5">
       <TextArea label="Chief complaint (required)" rows={1} value={draft.chiefComplaint} readOnly={readOnly} onChange={v => edit({ chiefComplaint: v })} />
       <div className="grid md:grid-cols-2 gap-4">
-        <TextArea label="History" hint="Onset, duration, what makes it better or worse, related symptoms" rows={6} value={draft.historyOfPresentIllness} readOnly={readOnly} onChange={v => edit({ historyOfPresentIllness: v })} />
-        <TextArea label="Examination" hint="General condition and findings by system" rows={6} value={draft.physicalExam} readOnly={readOnly} onChange={v => edit({ physicalExam: v })} />
+        <div>
+          <TextArea label="History" hint="Onset, duration, what makes it better or worse, related symptoms" rows={6} value={draft.historyOfPresentIllness} readOnly={readOnly} onChange={v => edit({ historyOfPresentIllness: v })} />
+          {!readOnly && <LastTime what="History" earlier={lastWritten(chart, visitId, 'historyOfPresentIllness')} value={draft.historyOfPresentIllness} onChange={v => edit({ historyOfPresentIllness: v })} />}
+        </div>
+        <div>
+          <TextArea label="Examination" hint="General condition and findings by system" rows={6} value={draft.physicalExam} readOnly={readOnly} onChange={v => edit({ physicalExam: v })} />
+          {!readOnly && <LastTime what="Examination" earlier={lastWritten(chart, visitId, 'physicalExam')} value={draft.physicalExam} onChange={v => edit({ physicalExam: v })} />}
+        </div>
       </div>
 
       <div>

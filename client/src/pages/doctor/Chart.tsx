@@ -229,7 +229,7 @@ export const Chart: React.FC<{ visitId: string; onBack: () => void }> = ({ visit
 
           {finished && <p className="card p-3.5 text-sm">This visit is finished, so its record is read-only. Reception can start a new visit.</p>}
 
-          {tab === 'note' && <NoteTab draft={draft} edit={edit} readOnly={finished} />}
+          {tab === 'note' && <NoteTab draft={draft} edit={edit} readOnly={finished} chart={chart} visitId={visitId} />}
           {tab === 'tests' && <TestsTab patient={patient} visit={visit} labOrders={labOrders} radiologyOrders={radiologyOrders} diagnosis={primary?.name || ''} readOnly={finished} onChange={load} onCorrect={() => setTab('history')} />}
           {tab === 'prescribe' && <PrescribeTab patient={patient} visit={visit} hasDiagnosis={!!primary} items={rxItems} setItems={setRxItems} sent={prescriptions} readOnly={finished} beforeSend={flush} onChange={load} />}
           {tab === 'treatment' && <TreatmentTab draft={draft} edit={edit} readOnly={finished} />}
