@@ -5,7 +5,10 @@ import http from 'node:http';
 import { createRequire } from 'node:module';
 import { call, newVisit, ok } from './helpers.mjs';
 
-const { viaSmsHub } = createRequire(import.meta.url)('../dist/services/sms.js');
+const load = createRequire(import.meta.url);
+const { viaSmsHub } = load('../dist/services/sms.js');
+const { chapaStatus } = load('../dist/services/chapa.js');
+const { bookingPaidText } = load('../dist/services/bookingText.js');
 
 const paid = {}, texts = [];
 let chapaDown = false, smsDown = false, amounts = {};
@@ -157,4 +160,15 @@ test('SMSHub: the message goes out in its form, and a refusal is explained witho
     answer = reply;
     await assert.rejects(viaSmsHub('sms')('+251911000001', 'x'), e => says.test(e.message) && !e.message.includes('sk_live'));
   }
+});
+
+test('a test key on the live system opens only the booking fee, never a bill', () => {
+  const before = { ...process.env };
+  const state = key => { process.env.CHAPA_SECRET_KEY = key; const { ready, booking, trial } = chapaStatus(); return [ready, booking, trial]; };
+  process.env.NODE_ENV = 'production';
+  assert.deepEqual([state('CHASECK_TEST-1'), state('CHASECK-1'), state('')], [[false, true, true], [true, true, false], [false, false, false]]);
+  process.env.NODE_ENV = 'test';
+  assert.deepEqual([state('CHASECK_TEST-1'), state('CHASECK-1')], [[true, true, false], [false, false, false]]);
+  for (const k of ['CHAPA_SECRET_KEY', 'NODE_ENV']) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
+  assert.match(bookingPaidText({ appointmentId: 'APT-2026-0001', patientId: 'MC-2026-000001', date: '2026-12-31', timeSlot: '10:00 AM' }, 100, true), /TEST/);
 });

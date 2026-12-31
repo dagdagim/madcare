@@ -59,7 +59,7 @@ exports.createAppointment = (0, clinicalControllers_1.handler)(async (req, res) 
     return res.status(201).json({ ...appointment, ...fee });
 });
 /** Can patients book online now? Only when Chapa can take the fee. */
-exports.getPublicBooking = (0, clinicalControllers_1.handler)(async (_req, res) => res.json({ open: (0, chapa_1.chapaStatus)().ready, test: (0, chapa_1.chapaStatus)().test, fee: registration_1.REGISTRATION_FEE, minutesToPay: exports.MINUTES_TO_PAY }));
+exports.getPublicBooking = (0, clinicalControllers_1.handler)(async (_req, res) => res.json({ open: (0, chapa_1.chapaStatus)().booking, test: (0, chapa_1.chapaStatus)().test, fee: registration_1.REGISTRATION_FEE, minutesToPay: exports.MINUTES_TO_PAY }));
 /** Gives up a booking that was not paid. Does nothing while Chapa does not say whether it was. */
 const giveUp = async (appointment, bill) => {
     if (bill?.paymentStatus === 'PAID')
@@ -94,7 +94,8 @@ const startDroppingUnpaid = () => setInterval(async () => {
 }, MINUTE).unref();
 exports.startDroppingUnpaid = startDroppingUnpaid;
 exports.createPublicAppointment = (0, clinicalControllers_1.handler)(async (req, res) => {
-    if (!(0, chapa_1.chapaStatus)().ready)
+    const { booking: open, trial, test } = (0, chapa_1.chapaStatus)();
+    if (!open)
         throw new clinicalControllers_1.HttpError(503, CLOSED);
     const { patientName, patientPhone, patientEmail, gender, age } = req.body;
     if (!patientName || !patientPhone)
@@ -116,7 +117,7 @@ exports.createPublicAppointment = (0, clinicalControllers_1.handler)(async (req,
     const department = req.body.department || 'General Medicine';
     const appointment = await (0, apiControllers_1.newAppointment)({
         patientId, patientName, doctorId: req.body.doctorId || 'doc-1', doctorName: req.body.doctorName || 'Attending Physician',
-        department, date, timeSlot, reason: req.body.reason || 'Online Consultation Booking', status: registration_1.AWAITING_PAYMENT
+        department, date, timeSlot, reason: `${trial ? 'TEST PAYMENT. ' : ''}${req.body.reason || 'Online Consultation Booking'}`, status: registration_1.AWAITING_PAYMENT
     });
     const invoice = await (0, apiControllers_1.newInvoice)({ ...feeBill(department), orderId: appointment.appointmentId, patientId, patientName });
     let payment;
@@ -129,7 +130,7 @@ exports.createPublicAppointment = (0, clinicalControllers_1.handler)(async (req,
         throw new clinicalControllers_1.HttpError(503, CLOSED);
     }
     // Not booked yet, so no appointment number. It comes with the payment.
-    return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status, test: (0, chapa_1.chapaStatus)().test, minutesToPay: exports.MINUTES_TO_PAY });
+    return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status, test, minutesToPay: exports.MINUTES_TO_PAY });
 });
 /** The patient is here. Used when they come on another day than booked, or before the list has let them in. */
 exports.checkInAppointment = (0, clinicalControllers_1.handler)(async (req, res) => {

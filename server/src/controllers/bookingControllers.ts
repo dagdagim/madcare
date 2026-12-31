@@ -59,7 +59,7 @@ export const createAppointment = handler(async (req, res) => {
 });
 
 /** Can patients book online now? Only when Chapa can take the fee. */
-export const getPublicBooking = handler(async (_req, res) => res.json({ open: chapaStatus().ready, test: chapaStatus().test, fee: REGISTRATION_FEE, minutesToPay: MINUTES_TO_PAY }));
+export const getPublicBooking = handler(async (_req, res) => res.json({ open: chapaStatus().booking, test: chapaStatus().test, fee: REGISTRATION_FEE, minutesToPay: MINUTES_TO_PAY }));
 
 /** Gives up a booking that was not paid. Does nothing while Chapa does not say whether it was. */
 const giveUp = async (appointment: any, bill: any) => {
@@ -89,7 +89,8 @@ export const startDroppingUnpaid = () => setInterval(async () => {
 }, MINUTE).unref();
 
 export const createPublicAppointment = handler(async (req, res) => {
-  if (!chapaStatus().ready) throw new HttpError(503, CLOSED);
+  const { booking: open, trial, test } = chapaStatus();
+  if (!open) throw new HttpError(503, CLOSED);
   const { patientName, patientPhone, patientEmail, gender, age } = req.body;
   if (!patientName || !patientPhone) throw new HttpError(400, 'Patient full name and phone number are required.');
   if (!SEXES.includes(gender)) throw new HttpError(400, 'Choose the patient’s sex.');
@@ -109,7 +110,7 @@ export const createPublicAppointment = handler(async (req, res) => {
   const department = req.body.department || 'General Medicine';
   const appointment = await newAppointment({
     patientId, patientName, doctorId: req.body.doctorId || 'doc-1', doctorName: req.body.doctorName || 'Attending Physician',
-    department, date, timeSlot, reason: req.body.reason || 'Online Consultation Booking', status: AWAITING_PAYMENT
+    department, date, timeSlot, reason: `${trial ? 'TEST PAYMENT. ' : ''}${req.body.reason || 'Online Consultation Booking'}`, status: AWAITING_PAYMENT
   });
   const invoice = await newInvoice({ ...feeBill(department), orderId: appointment.appointmentId, patientId, patientName });
   let payment: any;
@@ -121,7 +122,7 @@ export const createPublicAppointment = handler(async (req, res) => {
     throw new HttpError(503, CLOSED);
   }
   // Not booked yet, so no appointment number. It comes with the payment.
-  return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status, test: chapaStatus().test, minutesToPay: MINUTES_TO_PAY });
+  return res.status(201).json({ txRef: payment.txRef, checkoutUrl: payment.checkoutUrl, amount: payment.amount, status: payment.status, test, minutesToPay: MINUTES_TO_PAY });
 });
 
 /** The patient is here. Used when they come on another day than booked, or before the list has let them in. */

@@ -29,7 +29,7 @@ export const BookingFee: React.FC<{ booked: IPublicBooking }> = ({ booked }) => 
   <section className="flex items-start gap-6">
     <div className="flex-1 space-y-4">
       <div><p className="text-3xl font-bold tabular">{booked.amount} ETB</p><p className="text-sm">Registration fee. Your appointment is booked when it is paid.</p><p lang="am" className="text-sm mt-1">ቀጠሮዎ የሚያዘው ክፍያውን በቻፓ ሲከፍሉ ነው።</p></div>
-      {booked.test && <p className="text-sm font-semibold text-amber-900 bg-amber-50 rounded-xl py-2 px-3">Test mode: no real money moves.</p>}
+      {booked.test && <p className="text-sm font-semibold text-amber-900 bg-amber-50 rounded-xl py-2 px-3">Test payments: no real money moves.</p>}
       <a className="btn btn-primary w-full !py-3" href={booked.checkoutUrl} target="_blank" rel="noreferrer"><Smartphone className="w-4 h-4" />Pay {booked.amount} ETB with Chapa</a>
       <p role="status" className="hint">Keep this page open. It changes by itself when the payment arrives. After {booked.minutesToPay} minutes without a payment, the booking is dropped.</p>
     </div>

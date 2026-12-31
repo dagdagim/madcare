@@ -8,20 +8,25 @@ import { isLive } from '../config/live';
 const url = () => process.env.CHAPA_URL || 'https://api.chapa.co/v1';
 const key = () => (process.env.CHAPA_SECRET_KEY || '').trim();
 
+/**
+ * `ready` is for bills: a test key never pays a real one. `booking` is for the online booking fee, which may be tried on the live
+ * system with a test key (`trial`). A trial is marked as one everywhere and brings no money onto a bill.
+ */
 export const chapaStatus = () => {
   const test = /^CHASECK_TEST/i.test(key());
+  const trial = test && isLive();
   const problem = !key() ? 'Chapa is not set up yet.'
-    : test && isLive() ? 'Chapa has a test key, which does not work on the live system.'
+    : trial ? 'Chapa has a test key, which cannot pay real bills.'
     : !test && !isLive() ? 'Chapa has a live key, which does not work on a practice system.'
     : undefined;
-  return { ready: !problem, test, problem };
+  return { ready: !problem, booking: !problem || trial, test, trial, problem };
 };
 
 export class ChapaError extends Error {}
 
 const ask = async (method: string, path: string, body?: object) => {
-  const { ready, problem } = chapaStatus();
-  if (!ready) throw new ChapaError(problem);
+  const { booking, problem } = chapaStatus();
+  if (!booking) throw new ChapaError(problem);
   let response: globalThis.Response;
   let reply: any;
   try {

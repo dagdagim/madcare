@@ -98,6 +98,7 @@ export const BookingDialog: React.FC<{ start: BookingStart; onClose: () => void 
             <label><span className="label">Age</span><input required type="number" min="0" max="120" className="field !py-2.5" value={form.age} onChange={e => set({ age: e.target.value })} /></label></div>
           <label><span className="label">Email (optional)</span><input type="email" autoComplete="email" className="field !py-2.5" value={form.patientEmail} onChange={e => set({ patientEmail: e.target.value })} /></label>
         </fieldset>
+        {online?.test && <p className="text-sm font-semibold text-amber-900 bg-amber-50 rounded-xl py-2 px-3">Test payments: no real money moves yet. To see a doctor, call us or come to reception.</p>}
         <p className="text-sm">Next you pay the {online?.fee ?? 100} ETB registration fee with Chapa. The appointment is booked when it is paid.</p>
         {error && <p role="alert" className="rounded-xl border border-rose-300 bg-rose-50 text-rose-900 text-sm p-3">{error}</p>}
       </form>

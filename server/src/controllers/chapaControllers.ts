@@ -40,10 +40,13 @@ const checkPayment = async (txRef: string) => {
       await tx.update(chapaPayments).set({ status: 'REVIEW', note: problem }).where(eq(chapaPayments.txRef, txRef));
       return null;
     }
-    const paidAmount = money(bill.paidAmount + found.amount);
-    const isPaid = paidAmount >= bill.patientAmount;
+    const { trial } = chapaStatus();
+    // Only an online booking can have a trial link. Nobody paid anything, so nothing is owed or earned.
+    const patientAmount = trial ? 0 : bill.patientAmount;
+    const paidAmount = trial ? 0 : money(bill.paidAmount + found.amount);
+    const isPaid = paidAmount >= patientAmount;
     const [saved] = await tx.update(invoices).set({
-      paidAmount, paymentMethod: 'Chapa', cashierName: payment.startedBy, paidAt: new Date(),
+      patientAmount, paidAmount, paymentMethod: trial ? 'Chapa test' : 'Chapa', cashierName: payment.startedBy, paidAt: new Date(),
       paymentStatus: isPaid ? 'PAID' : 'PARTIAL', ...(isPaid ? { receiptId: bill.invoiceId.replace('INV-', 'REC-') } : {})
     }).where(eq(invoices.invoiceId, bill.invoiceId)).returning();
     return saved;
@@ -53,10 +56,10 @@ const checkPayment = async (txRef: string) => {
   if (paidBill) {
     if (paidBill.paymentStatus === 'PAID') {
       const booking = await releasePaidServices(paidBill);
-      if (booking) await textBookingPaid(booking, after.amount).catch(err => console.error('[Bookings] No text:', err.message));
+      if (booking) await textBookingPaid(booking, after.amount, chapaStatus().trial).catch(err => console.error('[Bookings] No text:', err.message));
     }
     else emitEvent('queue-update', { message: `Part of bill ${paidBill.invoiceId} was paid` });
-    await recordAudit(byChapa, 'PROCESS_PAYMENT', `Received ${after.amount} ETB via Chapa for ${paidBill.invoiceId}, reference ${after.reference || txRef}`, paidBill.patientId);
+    await recordAudit(byChapa, 'PROCESS_PAYMENT', `${chapaStatus().trial ? 'TEST, no money: ' : ''}Received ${after.amount} ETB via Chapa for ${paidBill.invoiceId}, reference ${after.reference || txRef}`, paidBill.patientId);
   } else if (after.status === 'REVIEW') {
     emitEvent('queue-update', { message: `A Chapa payment for ${after.invoiceId} needs a person` });
   }
@@ -179,7 +182,7 @@ const checkOpenPayments = async () => {
 
 let running = false;
 export const startChapaChecks = () => setInterval(async () => {
-  if (running || !chapaStatus().ready) return;
+  if (running || !chapaStatus().booking) return;
   running = true;
   try {
     await checkOpenPayments();
