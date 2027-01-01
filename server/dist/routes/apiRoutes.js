@@ -23,6 +23,7 @@ router.post('/auth/password', auth_1.verifyAnyToken, accountControllers_1.change
 // Patient & Reception
 router.get('/patients', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.searchPatients);
 router.get('/patients/search', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.searchPatients);
+router.get('/reception/desk', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getDesk);
 router.get('/patients/:id', auth_1.verifyToken, auth_1.staffOnly, apiControllers_1.getPatientById);
 router.post('/patients', auth_1.verifyToken, (0, auth_1.requireRole)(['super_admin', 'admin', 'receptionist']), apiControllers_1.createPatient);
 // Visit Queue

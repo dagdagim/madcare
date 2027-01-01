@@ -1,11 +1,11 @@
 import { Response } from 'express';
 import { AuthRequest } from '../middleware/auth';
-import { addDays, localDate } from '../config/hospitalTime';
+import { addDays, DAY, localDate } from '../config/hospitalTime';
 import { emitEvent } from '../sockets/socketHandler';
-import { append, contains, createNumbered, noneOf, not, plus, repos } from '../config/repo';
+import { append, atLeast, contains, createNumbered, noneOf, not, oneOf, plus, repos } from '../config/repo';
 import { isDatabaseUp, isDemo } from '../db/client';
 import { HttpError } from '../config/httpError';
-import { AWAITING_PAYMENT, cameToBooking } from '../services/registration';
+import { AWAITING_PAYMENT, cameToBooking, claimBooking, giveBookingBack } from '../services/registration';
 import { cardOf } from '../services/card';
 import { patientsByNumber } from '../services/patientNumber';
 import { saveDetails, SEXES } from '../services/patientDetails';
@@ -41,6 +41,27 @@ export const searchPatients = async (req: AuthRequest, res: Response) => {
     // A patient number, also only its last digits, puts exactly that file first.
     const [numbered, others] = await Promise.all([patientsByNumber(q), repos.patients.find({ any, mergedInto: null }, { by: 'registrationDate', limit: 50 })]);
     return res.json([...numbered, ...others.filter(p => !numbered.some(n => n.patientId === p.patientId))]);
+  } catch (error: any) {
+    return res.status(500).json({ message: error.message });
+  }
+};
+
+/**
+ * The reception list of the last 24 hours. `waiting` are new files that nobody has sent on or booked yet.
+ * `sent` are the visits that left reception. A booking that is not checked in is still on the list of bookings, so it is in neither.
+ */
+export const getDesk = async (req: AuthRequest, res: Response) => {
+  try {
+    const since = atLeast(new Date(Date.now() - DAY));
+    const [files, recent, expected] = await Promise.all([
+      repos.patients.find({ mergedInto: null, registrationDate: since }, { by: 'registrationDate' }),
+      repos.visits.find({ registrationDate: since, status: noneOf(['WAITING_REGISTRATION_PAYMENT', 'REGISTERED', 'NO_SHOW']) }, { by: 'registrationDate' }),
+      repos.appointments.find({ status: 'Scheduled' })
+    ]);
+    const mine = { patientId: oneOf(files.map(p => p.patientId)) };
+    const [visited, booked] = await Promise.all([repos.visits.find(mine), repos.appointments.find(mine)]);
+    const gone = new Set([...visited, ...booked].map(x => x.patientId)), notHere = new Set(expected.map(a => a.visitId).filter(Boolean));
+    return res.json({ waiting: files.filter(p => !gone.has(p.patientId)), sent: recent.filter(v => !notHere.has(v.visitId)) });
   } catch (error: any) {
     return res.status(500).json({ message: error.message });
   }
@@ -86,18 +107,24 @@ export const createPatient = async (req: AuthRequest, res: Response) => {
 // ========================================================
 export const createVisit = async (req: AuthRequest, res: Response) => {
   try {
-    const { patientId, visitType, reasonForVisit } = req.body;
+    const { patientId, visitType, reasonForVisit, appointmentId } = req.body;
     const department = req.body.department || 'General Medicine';
     const patient = await repos.patients.findOne({ patientId });
     if (!patient) return res.status(404).json({ message: 'Patient not found' });
 
+    // First the booking, so two desks can not start two visits for it.
+    if (appointmentId && !await claimBooking(appointmentId, patientId)) return res.status(409).json({ message: 'This booking is not on the list any more. Check whether the patient was already sent to triage.' });
     const visit = await newVisit(visitType === 'Emergency' ? 'E' : department[0].toUpperCase(), {
       patientId, patientName: patient.fullName, visitType: visitType || 'Outpatient', department,
       reasonForVisit: reasonForVisit || 'General Consultation', status: 'WAITING_TRIAGE'
+    }).catch(async (err: any) => {
+      if (appointmentId) await giveBookingBack(appointmentId);
+      throw err;
     });
+    if (appointmentId) await repos.appointments.updateOne({ appointmentId }, { visitId: visit.visitId });
 
     emitEvent('queue-update', { visit, message: `New patient token ${visit.queueToken} queued in ${department}` });
-    await recordAudit(req, 'CREATE_VISIT', `Created visit ${visit.visitId} (token ${visit.queueToken}) for ${patient.fullName}`, patientId);
+    await recordAudit(req, 'CREATE_VISIT', `Created visit ${visit.visitId} (token ${visit.queueToken}) for ${patient.fullName}${appointmentId ? `, booking ${appointmentId} checked in` : ''}`, patientId);
     return res.status(201).json(visit);
   } catch (error: any) {
     return res.status(500).json({ message: error.message });

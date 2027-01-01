@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.startBookings = exports.closeMissedBookings = exports.markNoShow = exports.cameToBooking = exports.admitTodaysBookings = exports.registrationPaid = exports.confirmOnline = exports.joinTriage = exports.slotTime = exports.isSlot = exports.NOT_SEEN = exports.CLOSED_VISIT = exports.NO_SHOW = exports.AWAITING_PAYMENT = exports.REGISTRATION_FEE = void 0;
+exports.startBookings = exports.closeMissedBookings = exports.markNoShow = exports.giveBookingBack = exports.claimBooking = exports.cameToBooking = exports.admitTodaysBookings = exports.registrationPaid = exports.confirmOnline = exports.joinTriage = exports.slotTime = exports.isSlot = exports.NOT_SEEN = exports.CLOSED_VISIT = exports.NO_SHOW = exports.AWAITING_PAYMENT = exports.REGISTRATION_FEE = void 0;
 const repo_1 = require("../config/repo");
 const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
@@ -82,12 +82,15 @@ const registrationPaid = async (invoice) => {
     const { patientId } = invoice;
     const booked = await repo_1.repos.appointments.find({ patientId });
     const linked = new Set(booked.map(a => a.visitId).filter(Boolean));
+    let joined = false;
     for (const visit of await repo_1.repos.visits.find({ patientId, status: 'WAITING_REGISTRATION_PAYMENT' }))
         if (!linked.has(visit.visitId))
-            await (0, exports.joinTriage)(visit);
-    for (const a of booked)
-        if (!a.visitId && a.status === 'Scheduled' && a.date <= today)
-            await repo_1.repos.appointments.updateOne({ appointmentId: a.appointmentId }, { status: 'Checked-In' });
+            joined = !!await (0, exports.joinTriage)(visit) || joined;
+    // Paying the card fee alone does not mean they were sent to triage.
+    if (joined)
+        for (const a of booked)
+            if (!a.visitId && a.status === 'Scheduled' && a.date <= today)
+                await repo_1.repos.appointments.updateOne({ appointmentId: a.appointmentId }, { status: 'Checked-In' });
     return null;
 };
 exports.registrationPaid = registrationPaid;
@@ -103,6 +106,11 @@ exports.admitTodaysBookings = admitTodaysBookings;
 /** They are here: the desk checked them in, or a nurse took them. */
 const cameToBooking = (visitId) => repo_1.repos.appointments.updateOne({ visitId, status: (0, repo_1.oneOf)(['Scheduled', exports.NO_SHOW]) }, { status: 'Checked-In' });
 exports.cameToBooking = cameToBooking;
+/** A booking without a visit of its own is checked in by starting one. Null when it is checked in already, has its own visit or belongs to someone else. */
+const claimBooking = (appointmentId, patientId) => repo_1.repos.appointments.updateOne({ appointmentId, patientId, visitId: null, status: 'Scheduled' }, { status: 'Checked-In' });
+exports.claimBooking = claimBooking;
+const giveBookingBack = (appointmentId) => repo_1.repos.appointments.updateOne({ appointmentId, visitId: null, status: 'Checked-In' }, { status: 'Scheduled' });
+exports.giveBookingBack = giveBookingBack;
 /** Takes a booking off the lists. Returns null when the patient was already seen. The nurse may be faster, so the visit decides. */
 const markNoShow = async (appointment) => {
     if (appointment.visitId && !await repo_1.repos.visits.updateOne({ visitId: appointment.visitId, status: (0, repo_1.oneOf)(exports.NOT_SEEN) }, { status: 'NO_SHOW' })) {

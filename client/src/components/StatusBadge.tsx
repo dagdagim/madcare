@@ -33,6 +33,7 @@ const STATUS: Record<string, [string, keyof typeof TONES]> = {
   CANCELLED: ['Cancelled', 'neutral'],
   NO_SHOW: ['Did not come', 'neutral'],
   'No-show': ['Did not come', 'neutral'],
+  'Checked-In': ['Checked in', 'done'],
   UNPAID: ['Unpaid', 'stop'],
   PARTIAL: ['Part paid', 'waiting'],
   PAID: ['Paid', 'done'],

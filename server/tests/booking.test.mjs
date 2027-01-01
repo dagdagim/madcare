@@ -377,3 +377,45 @@ test('a test key on the live system opens only the booking fee, never a bill', (
   for (const k of ['CHAPA_SECRET_KEY', 'NODE_ENV']) if (before[k] === undefined) delete process.env[k]; else process.env[k] = before[k];
   assert.match(bookingPaidText({ appointmentId: 'APT-2026-0001', patientId: 'MC-2026-000001', date: '2026-12-31', timeSlot: '10:00 AM' }, 100, true), /TEST/);
 });
+
+test('a booking without its own visit leaves the list when its visit is started, and only once', async () => {
+  const p = await register(), other = await register();
+  const book = async date => ok(await call('receptionist', 'POST', '/appointments', { patientId: p.patientId, patientName: p.fullName, department: 'General Medicine', date, timeSlot: '09:00 AM', reason: 'Follow-up' }), 201);
+  const start = (patientId, appointmentId) => call('receptionist', 'POST', '/visits', { patientId, visitType: 'Outpatient', department: 'General Medicine', reasonForVisit: 'Follow-up', appointmentId });
+  const now = async a => (await appointments()).find(x => x.appointmentId === a.appointmentId);
+  const a = await book(day(0)), later = await book(day(5));
+
+  // Paying the card fee does not send anyone to triage, so the booking stays.
+  const bill = ok(await call('receptionist', 'POST', '/billing/invoices', { patientId: p.patientId, patientName: p.fullName, items: [{ description: 'Card fee', category: 'Registration', quantity: 1, unitPrice: 100, totalPrice: 100 }], paidAmount: 0, paymentStatus: 'UNPAID' }), 201);
+  ok(await call('cashier', 'POST', `/billing/invoices/${bill.invoiceId}/pay`, { paidAmount: 100, paymentMethod: 'Cash' }));
+  assert.equal((await now(a)).status, 'Scheduled');
+
+  assert.equal((await start(other.patientId, a.appointmentId)).status, 409, 'not with the booking of someone else');
+  const tries = await Promise.all([start(p.patientId, a.appointmentId), start(p.patientId, a.appointmentId)]);
+  assert.deepEqual(tries.map(t => t.status).sort(), [201, 409], 'two desks make one visit');
+  const started = tries.find(t => t.status === 201).data;
+  assert.deepEqual([(await now(a)).status, (await now(a)).visitId], ['Checked-In', started.visitId]);
+  assert.equal(started.status, 'WAITING_TRIAGE');
+  assert.equal((await now(later)).status, 'Scheduled', 'the next booking stays');
+});
+
+test('reception lists who is still there, and who was sent on', async () => {
+  const desk = async () => { const d = ok(await call('receptionist', 'GET', '/reception/desk')); return { waiting: d.waiting.map(p => p.patientId), sent: d.sent.map(v => v.patientId) }; };
+  const where = async id => { const d = await desk(); return [d.waiting.includes(id), d.sent.includes(id)]; };
+  const p = await register();
+  assert.deepEqual(await where(p.patientId), [true, false]);
+  const v = ok(await call('receptionist', 'POST', '/visits', { patientId: p.patientId, visitType: 'Outpatient', department: 'General Medicine', reasonForVisit: 'Fever' }), 201);
+  assert.deepEqual(await where(p.patientId), [false, true]);
+  assert.ok(ok(await call('nurse', 'GET', '/visits/queue?status=WAITING_TRIAGE')).some(x => x.visitId === v.visitId), 'the nurse has them');
+  ok(await vitals(v), 201);
+  assert.ok(!ok(await call('nurse', 'GET', '/visits/queue?status=WAITING_TRIAGE')).some(x => x.visitId === v.visitId), 'and then the doctor');
+  assert.deepEqual(await where(p.patientId), [false, true]);
+
+  // Booked and paid for today, but not here yet: only on the list of bookings.
+  const b = await deskBooking(day(0), '11:30 PM');
+  const sent = async () => ok(await call('receptionist', 'GET', '/reception/desk')).sent.some(x => x.visitId === b.visitId);
+  assert.equal(await sent(), false);
+  ok(await checkIn(b));
+  assert.equal(await sent(), true);
+  assert.equal((await call('patient', 'GET', '/reception/desk')).status, 403);
+});

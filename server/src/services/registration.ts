@@ -74,8 +74,10 @@ export const registrationPaid = async (invoice: { invoiceId: string; orderId?: s
   const { patientId } = invoice;
   const booked = await repos.appointments.find({ patientId });
   const linked = new Set(booked.map(a => a.visitId).filter(Boolean));
-  for (const visit of await repos.visits.find({ patientId, status: 'WAITING_REGISTRATION_PAYMENT' })) if (!linked.has(visit.visitId)) await joinTriage(visit);
-  for (const a of booked) if (!a.visitId && a.status === 'Scheduled' && a.date <= today) await repos.appointments.updateOne({ appointmentId: a.appointmentId }, { status: 'Checked-In' });
+  let joined = false;
+  for (const visit of await repos.visits.find({ patientId, status: 'WAITING_REGISTRATION_PAYMENT' })) if (!linked.has(visit.visitId)) joined = !!await joinTriage(visit) || joined;
+  // Paying the card fee alone does not mean they were sent to triage.
+  if (joined) for (const a of booked) if (!a.visitId && a.status === 'Scheduled' && a.date <= today) await repos.appointments.updateOne({ appointmentId: a.appointmentId }, { status: 'Checked-In' });
   return null;
 };
 
@@ -89,6 +91,10 @@ export const admitTodaysBookings = async () => {
 
 /** They are here: the desk checked them in, or a nurse took them. */
 export const cameToBooking = (visitId: string) => repos.appointments.updateOne({ visitId, status: oneOf(['Scheduled', NO_SHOW]) }, { status: 'Checked-In' });
+
+/** A booking without a visit of its own is checked in by starting one. Null when it is checked in already, has its own visit or belongs to someone else. */
+export const claimBooking = (appointmentId: string, patientId: string) => repos.appointments.updateOne({ appointmentId, patientId, visitId: null, status: 'Scheduled' }, { status: 'Checked-In' });
+export const giveBookingBack = (appointmentId: string) => repos.appointments.updateOne({ appointmentId, visitId: null, status: 'Checked-In' }, { status: 'Scheduled' });
 
 /** Takes a booking off the lists. Returns null when the patient was already seen. The nurse may be faster, so the visit decides. */
 export const markNoShow = async (appointment: any) => {

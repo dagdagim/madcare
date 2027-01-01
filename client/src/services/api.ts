@@ -72,11 +72,13 @@ export const getCurrentUserApi = () => api.get<IUser>('/auth/me');
 // Patients & Reception
 export const searchPatientsApi = (query?: string) => api.get<IPatient[]>(`/patients${query ? `?query=${encodeURIComponent(query)}` : ''}`);
 export const getPatientsApi = searchPatientsApi;
+/** The last 24 hours at reception: new files not sent on yet, and the visits that were. */
+export const getDeskApi = () => api.get<{ waiting: IPatient[]; sent: IVisit[] }>('/reception/desk');
 export const getPatientByIdApi = (id: string) => api.get<{ patient: IPatient; visits: IVisit[]; card: ICard | null }>(`/patients/${id}`);
 export const createPatientApi = (data: Partial<IPatient>) => api.post<IPatient>('/patients', data);
 
 // Visits & Queue
-export const createVisitApi = (data: { patientId: string; visitType: string; department: string; reasonForVisit: string }) => api.post<IVisit>('/visits', data);
+export const createVisitApi = (data: { patientId: string; visitType: string; department: string; reasonForVisit: string; appointmentId?: string }) => api.post<IVisit>('/visits', data);
 export const getQueueApi = (department?: string, status?: string) => {
   const params = new URLSearchParams();
   if (department) params.append('department', department);

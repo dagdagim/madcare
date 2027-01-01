@@ -11,6 +11,7 @@ const show = (el: HTMLElement | null) => {
 /**
  * A list with the chosen record beside it. On a phone there is no room for both, so choosing a row
  * moves to the record, and a button moves back. Rows are buttons that carry aria-current.
+ * Without a record a phone shows only the list.
  * `record` is the id of the chosen record: when it changes, the new record comes in from the side of the list.
  */
 export const ListDetail: React.FC<{ list: React.ReactNode; children: React.ReactNode; wide?: boolean; record?: string }> = ({ list, children, wide, record }) => {
@@ -27,7 +28,7 @@ export const ListDetail: React.FC<{ list: React.ReactNode; children: React.React
   return (
     <div className={`grid gap-5 items-start ${wide ? 'lg:grid-cols-[22rem_minmax(0,1fr)]' : 'lg:grid-cols-[20rem_minmax(0,1fr)]'}`}>
       <div ref={listRef} tabIndex={-1} className="min-w-0 scroll-mt-16 !outline-none" onClick={opened}>{list}</div>
-      <div ref={detailRef} tabIndex={-1} className="min-w-0 scroll-mt-16 max-lg:min-h-[85vh] !outline-none">
+      <div ref={detailRef} tabIndex={-1} className={`min-w-0 scroll-mt-16 max-lg:min-h-[85vh] !outline-none ${record ? '' : 'max-lg:hidden'}`}>
         <button type="button" className="lg:hidden flex items-center gap-1 -ml-1 mb-1 min-h-[44px] pr-3 text-sm font-semibold text-brand-700" onClick={() => show(listRef.current)}><ChevronLeft className="w-5 h-5" />Back to the list</button>
         {children}
       </div>

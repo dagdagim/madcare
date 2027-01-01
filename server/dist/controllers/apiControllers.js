@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.getPayrollSummary = exports.updatePayrollStatus = exports.disbursePayroll = exports.getPayrollRecords = exports.getAuditLogs = exports.getAdminStats = exports.getAppointments = exports.getInvoices = exports.createInvoice = exports.addNursingNote = exports.getAdmissions = exports.restockMedicine = exports.createMedicine = exports.getMedicines = exports.getPrescriptions = exports.getRadiologyOrders = exports.getLabOrders = exports.getConsultationByVisit = exports.getVitalsByVisit = exports.recordVitals = exports.updateVisitStatus = exports.getQueue = exports.createVisit = exports.createPatient = exports.newAppointment = exports.newInvoice = exports.newVisit = exports.newPatient = exports.getPatientById = exports.searchPatients = exports.recordAudit = void 0;
+exports.getPayrollSummary = exports.updatePayrollStatus = exports.disbursePayroll = exports.getPayrollRecords = exports.getAuditLogs = exports.getAdminStats = exports.getAppointments = exports.getInvoices = exports.createInvoice = exports.addNursingNote = exports.getAdmissions = exports.restockMedicine = exports.createMedicine = exports.getMedicines = exports.getPrescriptions = exports.getRadiologyOrders = exports.getLabOrders = exports.getConsultationByVisit = exports.getVitalsByVisit = exports.recordVitals = exports.updateVisitStatus = exports.getQueue = exports.createVisit = exports.createPatient = exports.newAppointment = exports.newInvoice = exports.newVisit = exports.newPatient = exports.getPatientById = exports.getDesk = exports.searchPatients = exports.recordAudit = void 0;
 const hospitalTime_1 = require("../config/hospitalTime");
 const socketHandler_1 = require("../sockets/socketHandler");
 const repo_1 = require("../config/repo");
@@ -49,6 +49,28 @@ const searchPatients = async (req, res) => {
     }
 };
 exports.searchPatients = searchPatients;
+/**
+ * The reception list of the last 24 hours. `waiting` are new files that nobody has sent on or booked yet.
+ * `sent` are the visits that left reception. A booking that is not checked in is still on the list of bookings, so it is in neither.
+ */
+const getDesk = async (req, res) => {
+    try {
+        const since = (0, repo_1.atLeast)(new Date(Date.now() - hospitalTime_1.DAY));
+        const [files, recent, expected] = await Promise.all([
+            repo_1.repos.patients.find({ mergedInto: null, registrationDate: since }, { by: 'registrationDate' }),
+            repo_1.repos.visits.find({ registrationDate: since, status: (0, repo_1.noneOf)(['WAITING_REGISTRATION_PAYMENT', 'REGISTERED', 'NO_SHOW']) }, { by: 'registrationDate' }),
+            repo_1.repos.appointments.find({ status: 'Scheduled' })
+        ]);
+        const mine = { patientId: (0, repo_1.oneOf)(files.map(p => p.patientId)) };
+        const [visited, booked] = await Promise.all([repo_1.repos.visits.find(mine), repo_1.repos.appointments.find(mine)]);
+        const gone = new Set([...visited, ...booked].map(x => x.patientId)), notHere = new Set(expected.map(a => a.visitId).filter(Boolean));
+        return res.json({ waiting: files.filter(p => !gone.has(p.patientId)), sent: recent.filter(v => !notHere.has(v.visitId)) });
+    }
+    catch (error) {
+        return res.status(500).json({ message: error.message });
+    }
+};
+exports.getDesk = getDesk;
 const getPatientById = async (req, res) => {
     try {
         const { id } = req.params;
@@ -94,17 +116,26 @@ exports.createPatient = createPatient;
 // ========================================================
 const createVisit = async (req, res) => {
     try {
-        const { patientId, visitType, reasonForVisit } = req.body;
+        const { patientId, visitType, reasonForVisit, appointmentId } = req.body;
         const department = req.body.department || 'General Medicine';
         const patient = await repo_1.repos.patients.findOne({ patientId });
         if (!patient)
             return res.status(404).json({ message: 'Patient not found' });
+        // First the booking, so two desks can not start two visits for it.
+        if (appointmentId && !await (0, registration_1.claimBooking)(appointmentId, patientId))
+            return res.status(409).json({ message: 'This booking is not on the list any more. Check whether the patient was already sent to triage.' });
         const visit = await (0, exports.newVisit)(visitType === 'Emergency' ? 'E' : department[0].toUpperCase(), {
             patientId, patientName: patient.fullName, visitType: visitType || 'Outpatient', department,
             reasonForVisit: reasonForVisit || 'General Consultation', status: 'WAITING_TRIAGE'
+        }).catch(async (err) => {
+            if (appointmentId)
+                await (0, registration_1.giveBookingBack)(appointmentId);
+            throw err;
         });
+        if (appointmentId)
+            await repo_1.repos.appointments.updateOne({ appointmentId }, { visitId: visit.visitId });
         (0, socketHandler_1.emitEvent)('queue-update', { visit, message: `New patient token ${visit.queueToken} queued in ${department}` });
-        await (0, exports.recordAudit)(req, 'CREATE_VISIT', `Created visit ${visit.visitId} (token ${visit.queueToken}) for ${patient.fullName}`, patientId);
+        await (0, exports.recordAudit)(req, 'CREATE_VISIT', `Created visit ${visit.visitId} (token ${visit.queueToken}) for ${patient.fullName}${appointmentId ? `, booking ${appointmentId} checked in` : ''}`, patientId);
         return res.status(201).json(visit);
     }
     catch (error) {

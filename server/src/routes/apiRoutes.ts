@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { verifyToken, verifyAnyToken, requireRole, staffOnly } from '../middleware/auth';
 import {
   searchPatients,
+  getDesk,
   getPatientById,
   createPatient,
   createVisit,
@@ -77,6 +78,7 @@ router.post('/auth/password', verifyAnyToken, changePassword);
 // Patient & Reception
 router.get('/patients', verifyToken, staffOnly, searchPatients);
 router.get('/patients/search', verifyToken, staffOnly, searchPatients);
+router.get('/reception/desk', verifyToken, staffOnly, getDesk);
 router.get('/patients/:id', verifyToken, staffOnly, getPatientById);
 router.post('/patients', verifyToken, requireRole(['super_admin', 'admin', 'receptionist']), createPatient);
 

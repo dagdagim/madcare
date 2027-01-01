@@ -117,7 +117,9 @@ export const AppointmentsPage: React.FC = () => {
   };
 
   const q = query.trim().toLowerCase();
-  const inRange = (a: Appointment) => (when === 'today' ? a.date === today() : when === 'upcoming' ? a.date >= today() : a.date < today());
+  // Someone who is checked in is with triage or the doctor now, so their booking is history.
+  const isPast = (a: Appointment) => a.date < today() || a.status === 'Checked-In';
+  const inRange = (a: Appointment) => when === 'past' ? isPast(a) : !isPast(a) && (when === 'upcoming' || a.date === today());
   const shown = appointments.filter(a => inRange(a) && (!q || `${a.patientName} ${a.patientId} ${a.doctorName} ${a.department}`.toLowerCase().includes(q)))
     .sort((a, b) => (a.date.localeCompare(b.date) || minutes(a.timeSlot) - minutes(b.timeSlot)) * (when === 'past' ? -1 : 1));
   const days = [...new Set(shown.map(a => a.date))];
@@ -127,7 +129,7 @@ export const AppointmentsPage: React.FC = () => {
     <div className="p-4 md:p-6 space-y-4">
       <div className="flex flex-wrap items-center justify-between gap-3"><h1 className="text-2xl font-bold">Appointments</h1><div className="flex flex-wrap gap-2">{user?.role !== 'doctor' && <button className="btn btn-quiet" onClick={() => setReminders(true)}><MessageSquareText className="w-4 h-4" />SMS reminders</button>}<button className="btn btn-primary" onClick={() => setBooking(true)}><CalendarPlus className="w-4 h-4" />Book appointment</button></div></div>
       <div className="flex flex-wrap gap-2">
-        {(['today', 'upcoming', 'past'] as const).map(w => <button key={w} aria-pressed={when === w} className={`btn ${when === w ? 'btn-primary' : 'btn-quiet'}`} onClick={() => setWhen(w)}>{w[0].toUpperCase() + w.slice(1)}</button>)}
+        {(['today', 'upcoming', 'past'] as const).map(w => <button key={w} aria-pressed={when === w} className={`btn ${when === w ? 'btn-primary' : 'btn-quiet'}`} onClick={() => setWhen(w)}>{{ today: 'Today', upcoming: 'Upcoming', past: 'Past and checked in' }[w]}</button>)}
         <input className="field sm:!w-72 sm:ml-auto" aria-label="Search appointments" placeholder="Patient, doctor or department" value={query} onChange={e => setQuery(e.target.value)} />
       </div>
       {days.map(d => (
